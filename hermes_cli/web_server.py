@@ -584,6 +584,29 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
 app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])
 
 
+class _StaticGzipMiddleware:
+    """gzip only static web-app files. The 3.4 MB app chunk is ~1 MB gzipped; API, SSE and
+    websocket traffic is passed through untouched."""
+
+    def __init__(self, inner):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self._inner = inner
+        self._gzip = GZipMiddleware(inner, minimum_size=1024, compresslevel=6)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            if not path.startswith("/api/") and (
+                path.startswith("/assets/") or path.endswith((".html", ".css", ".js", ".json", ".svg", ".wasm")) or path in ("/", "/login")
+            ):
+                return await self._gzip(scope, receive, send)
+        return await self._inner(scope, receive, send)
+
+
+app.add_middleware(_StaticGzipMiddleware)
+
+
 # Authenticated-route self-test: one in-process request per minute against a
 # cheap DB-touching route, catching "liveness fine but every authed request 500s".
 _DASHBOARD_SELFTEST_INTERVAL_SECONDS = 60.0
