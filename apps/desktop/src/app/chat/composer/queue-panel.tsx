@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { type Translations, useI18n } from '@/i18n'
-import { CornerDownLeft, iconSize, Pencil, SteeringWheel } from '@/lib/icons'
+import { CornerDownLeft, iconSize, Pencil, SteeringWheel, Zap } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { isSteerableEntry, type QueuedPromptEntry } from '@/store/composer-queue'
 
@@ -206,28 +206,30 @@ export function QueuePanel({
             {showSteerQueue && (
               <Tip label={c.queueSteerAllTip}>
                 <Button
-                  className="text-foreground/90"
+                  aria-label={c.queueSteerAll}
+                  className="size-6 rounded-md text-muted-foreground hover:text-foreground"
                   data-slot="queue-steer-all"
                   onClick={onSteerQueueNow}
-                  size="micro"
+                  size="icon-xs"
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                 >
-                  {c.queueSteerAll}
+                  <SteeringWheel className={iconSize.xs} />
                 </Button>
               </Tip>
             )}
             {showSendQueue && (
               <Tip label={c.queueSendAllTip}>
                 <Button
-                  className="text-foreground/90"
+                  aria-label={c.queueSendAll}
+                  className="size-6 rounded-md text-muted-foreground hover:text-foreground"
                   data-slot="queue-send-all"
                   onClick={onSendQueueNow}
-                  size="micro"
+                  size="icon-xs"
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                 >
-                  {c.queueSendAll}
+                  <Zap className={iconSize.xs} />
                 </Button>
               </Tip>
             )}

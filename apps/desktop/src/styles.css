@@ -902,8 +902,6 @@
   html[data-hermes-desktop-host='browser'] :is([data-slot='queue-steer-all'], [data-slot='queue-send-all']) {
     min-width: 2.75rem;
     min-height: 2.75rem;
-    padding-inline: 0.75rem;
-    font-size: 0.8125rem;
   }
 }
 
