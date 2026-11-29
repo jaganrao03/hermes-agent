@@ -249,3 +249,31 @@ async def test_pending_rows_name_the_controls_the_owner_serves(tmp_path, monkeyp
                                                      for r in authority._pending_rows(REF))}
     assert pending['follower'].get('controls') == ['steer', 'replace']
     assert not pending['head'].get('controls'), 'a started row has no queued-row controls'
+
+
+@pytest.mark.asyncio
+async def test_a_row_carrying_only_the_clarify_batch_flag_still_lists_its_controls(tmp_path, monkeypatch):
+    """Every Desktop/web prompt.submit commits ``cli_turn_v1: {clarify_batch: true}``: that viewer flag
+    must not hide Steer / Edit, while turn inputs a steer would drop (model_override, api_text,
+    turn_author) still keep the row whole."""
+    db, authority = _authority(tmp_path, monkeypatch)
+    interactive(db)
+    monkeypatch.setattr(authority, '_schedule', lambda ref: None)
+    from gateway.session_contract import Submission
+    from tests.gateway.test_session_authority_cancel_settlement import ACTOR
+
+    def submit(request_id, **wire):  # the raw prompt.submit fields; the owner commits them as cli_turn_v1
+        payload = {'text': request_id, **wire}
+        return authority.submit(ACTOR, Submission(request_id=request_id, ref=REF, payload=payload, intent='queue'))
+
+    with db:
+        await submit('head')
+        await submit('batch-flag', clarify_batch=True)
+        await submit('model-once', clarify_batch=True, model_override={'model': 'm'})
+        await submit('api-text', api_text='voice: hi')
+        claim_session_input(db, epoch=authority.epoch, session_id='s')
+        pending = {row['input_id']: row for row in (asdict(authority._pending_receipt(r))
+                                                     for r in authority._pending_rows(REF))}
+    assert pending['batch-flag'].get('controls') == ['steer', 'replace']
+    assert not pending['model-once'].get('controls'), 'a one-turn model override is not text-only'
+    assert not pending['api-text'].get('controls'), 'API-only text would be dropped by a steer'
