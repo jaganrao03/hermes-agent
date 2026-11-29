@@ -22,9 +22,14 @@ interface QueuePanelProps {
   /** Lift a park (explicit Stop/Esc halt) and let the queue flow again. */
   onResume: () => void
   onSendNow: (id: string) => void
+  /** Interrupt the live turn and run the queue now (header button, busy only). */
+  onSendQueueNow?: () => void
   /** Deliver an entry as a mid-turn redirect (no interrupt). Absent when the
    *  host has no steer path — the affordance hides rather than dead-clicks. */
   onSteerNow?: (id: string) => void
+  /** Hand every steerable queued message to the live turn, in order, without
+   *  interrupting it (header button, busy only). */
+  onSteerQueueNow?: () => void
   /** True after an explicit halt: entries wait until resumed / sent / edited. */
   parked: boolean
 }
@@ -47,7 +52,9 @@ export function QueuePanel({
   onEdit,
   onResume,
   onSendNow,
+  onSendQueueNow,
   onSteerNow,
+  onSteerQueueNow,
   parked
 }: QueuePanelProps) {
   const { t } = useI18n()
@@ -72,17 +79,20 @@ export function QueuePanel({
     return null
   }
 
+  // Steer only surfaces where it can actually deliver: a live turn to
+  // redirect and an entry the redirect can carry (text-only, no slash).
+  // A server row can be steered only when its owner serves the verb for it.
+  const entryCanSteer = (entry: QueuedPromptEntry) =>
+    busy &&
+    Boolean(onSteerNow) &&
+    editingId !== entry.id &&
+    entry.serverStatus !== 'unknown' &&
+    (entry.serverStatus ? Boolean(entry.serverControls?.includes('steer')) : isSteerableEntry(entry))
+
   const renderRow = (entry: QueuedPromptEntry) => {
     const isEditing = editingId === entry.id
     const attachmentsCount = entry.attachments.length
-
-    // Steer only surfaces where it can actually deliver: a live turn to
-    // redirect and an entry the redirect can carry (text-only, no slash).
-    // A server row can be steered only when its owner serves the verb for it.
-    const canSteer =
-      busy &&
-      Boolean(onSteerNow) &&
-      (entry.serverStatus ? Boolean(entry.serverControls?.includes('steer')) : isSteerableEntry(entry))
+    const canSteer = entryCanSteer(entry)
 
     // The owner died mid-turn and recovered this row as `unknown`: the
     // FIFO behind it is paused until someone acknowledges the loss.
@@ -168,21 +178,60 @@ export function QueuePanel({
   const lostEntries = entries.filter(entry => entry.serverStatus === 'unknown')
   const paused = parked || lostEntries.length > 0
 
+  // Whole-queue verbs, shown on the header so they are reachable collapsed and on touch (a row's
+  // own icons are 20px). Both need a live turn: idle, the queue already drains by itself.
+  const showSteerQueue = Boolean(onSteerQueueNow) && entries.some(entryCanSteer)
+
+  const showSendQueue =
+    busy && Boolean(onSendQueueNow) && entries.some(e => e.serverStatus !== 'unknown' && editingId !== e.id)
+
   return (
     <StatusSection
       accessory={
-        parked ? (
-          <Tip label={c.queueResumeTip}>
-            <Button
-              className="text-muted-foreground/75 hover:text-foreground/90"
-              onClick={onResume}
-              size="micro"
-              type="button"
-              variant="text"
-            >
-              {c.queueResume}
-            </Button>
-          </Tip>
+        parked || showSteerQueue || showSendQueue ? (
+          <>
+            {parked && (
+              <Tip label={c.queueResumeTip}>
+                <Button
+                  className="text-muted-foreground/75 hover:text-foreground/90"
+                  onClick={onResume}
+                  size="micro"
+                  type="button"
+                  variant="text"
+                >
+                  {c.queueResume}
+                </Button>
+              </Tip>
+            )}
+            {showSteerQueue && (
+              <Tip label={c.queueSteerAllTip}>
+                <Button
+                  className="text-foreground/90"
+                  data-slot="queue-steer-all"
+                  onClick={onSteerQueueNow}
+                  size="micro"
+                  type="button"
+                  variant="outline"
+                >
+                  {c.queueSteerAll}
+                </Button>
+              </Tip>
+            )}
+            {showSendQueue && (
+              <Tip label={c.queueSendAllTip}>
+                <Button
+                  className="text-foreground/90"
+                  data-slot="queue-send-all"
+                  onClick={onSendQueueNow}
+                  size="micro"
+                  type="button"
+                  variant="outline"
+                >
+                  {c.queueSendAll}
+                </Button>
+              </Tip>
+            )}
+          </>
         ) : undefined
       }
       icon={<Codicon className="text-muted-foreground/70" name={paused ? 'debug-pause' : 'layers'} size="0.8rem" />}

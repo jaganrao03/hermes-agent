@@ -2994,6 +2994,10 @@ export interface Translations extends NoticeTranslations {
     queueSendNext: string
     queueSend: string
     queueSteer: string
+    queueSteerAll: string
+    queueSteerAllTip: string
+    queueSendAll: string
+    queueSendAllTip: string
     queueDelete: string
     queueLostNote: string
     restoreImageDraft: string

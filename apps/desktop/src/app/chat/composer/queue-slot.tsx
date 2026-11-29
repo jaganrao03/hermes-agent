@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { HermesGateway } from '@/hermes'
 import type { Translations } from '@/i18n'
 import { useStoresSelector } from '@/lib/use-session-slice'
-import { type QueuedPromptEntry, removeQueuedPrompt, unparkQueuedPrompts } from '@/store/composer-queue'
+import { isSteerableEntry, type QueuedPromptEntry, removeQueuedPrompt, unparkQueuedPrompts } from '@/store/composer-queue'
 import { notifyError } from '@/store/notifications'
 import { $activeSessionId, $selectedStoredSessionId } from '@/store/session'
 import { $sessionStates, $sessionTiles, storedSessionIdForRuntimeId } from '@/store/session-states'
@@ -83,6 +83,29 @@ export function renderComposerQueueSlot({
   steerQueuedNow,
   t
 }: ComposerQueueSlotInputs): ReactNode {
+  // One row, as a mid-turn redirect. Resolves true when the live turn took it.
+  const steerOne = async (id: string): Promise<boolean> => {
+    // A server row is steered by its owner, which consumes the admission so it never also runs;
+    // the pending fanout retires the card.
+    if (queuedPrompts.find(entry => entry.id === id)?.serverStatus) {
+      if (!gateway || !activeQueueSessionKey) {
+        return false
+      }
+
+      try {
+        const result = await steerQueuedPrompt(sessionId, activeQueueSessionKey, id, gateway.request.bind(gateway))
+
+        return Boolean(result)
+      } catch (error) {
+        notifyError(error, t.composer.queueStuckTitle)
+
+        return false
+      }
+    }
+
+    return Boolean(await steerQueuedNow(id))
+  }
+
   return activeQueueSessionKey && queuedPrompts.length > 0 ? (
     <QueuePanel
       busy={busy}
@@ -132,20 +155,35 @@ export function renderComposerQueueSlot({
         }
       }}
       onSendNow={id => void sendQueuedNow(id)}
-      onSteerNow={id => {
-        // A server row is steered by its owner, which consumes the admission so it never also runs;
-        // the pending fanout retires the card.
-        if (queuedPrompts.find(entry => entry.id === id)?.serverStatus) {
-          if (gateway) {
-            steerQueuedPrompt(sessionId, activeQueueSessionKey, id, gateway.request.bind(gateway)).catch(
-              (error: unknown) => notifyError(error, t.composer.queueStuckTitle)
-            )
-          }
+      onSendQueueNow={() => {
+        // Interrupt once, at the head: the settle drain then runs the queue in order, so promoting
+        // the first sendable row is the whole job (a row being edited or a lost turn is skipped).
+        const head = queuedPrompts.find(entry => entry.serverStatus !== 'unknown' && entry.id !== queueEdit?.entryId)
 
-          return
+        if (head) {
+          void sendQueuedNow(head.id)
         }
+      }}
+      onSteerNow={id => void steerOne(id)}
+      onSteerQueueNow={() => {
+        // Hand each steerable row to the live turn, oldest first, and stop at the first refusal: a
+        // later row must never overtake an earlier one. Whatever is not delivered stays queued and
+        // the settle drain runs it, so no words are lost.
+        void (async () => {
+          for (const entry of queuedPrompts) {
+            if (entry.serverStatus === 'unknown' || entry.id === queueEdit?.entryId) {
+              continue
+            }
 
-        void steerQueuedNow(id)
+            if (entry.serverStatus ? !entry.serverControls?.includes('steer') : !isSteerableEntry(entry)) {
+              break
+            }
+
+            if (!(await steerOne(entry.id))) {
+              break
+            }
+          }
+        })()
       }}
       parked={queueParked}
     />

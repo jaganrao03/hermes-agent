@@ -8,7 +8,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { type BrowserContext, chromium, expect, type Page, test } from '@playwright/test'
+import { type BrowserContext, type CDPSession, chromium, expect, type Page, test } from '@playwright/test'
 
 import {
   composer,
@@ -17,7 +17,6 @@ import {
   freePort,
   recordWebSockets,
   sandboxProcesses,
-  waitForInteractive,
   webappLaunchLink,
   writeProviderHome
 } from './harness'
@@ -642,7 +641,7 @@ test('phone-width probe', async () => {
     })
 
     report.load = perf
-    await waitForInteractive(page).catch(() => undefined)
+    await expect(composer(page)).toBeVisible({ timeout: 180_000 }).catch(() => undefined)
   } finally {
     fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2))
     await browser.close().catch(() => undefined)

@@ -21,7 +21,12 @@ from hermes_state_runtime import (
 
 # A steer carries plain text and its presentation only. Attachments, finite runs, classic-CLI turns,
 # native envelopes and automation rows are whole turns: neither verb may drop what they carry.
-_TEXT_ONLY = frozenset({'text', 'surface_v1', 'display_v1', 'local_operator_v1'})
+_TEXT_ONLY = frozenset({'text', 'surface_v1', 'display_v1', 'local_operator_v1', 'cli_turn_v1'})
+# ``cli_turn_v1`` is per-turn input (``turn_author``, ``api_text``, ``model_override``): a steer would
+# drop it, so those keep the row whole. ``clarify_batch`` alone only says which viewer answers the
+# turn's clarify questions; every Desktop/web ``prompt.submit`` carries it, and a steer joins a turn
+# that already has its own, so it must not disqualify the row.
+_TURN_FLAGS = frozenset({'clarify_batch'})
 # Sessions launched from an interactive local surface (classic CLI, TUI, Desktop, ACP editor): their
 # plain-text rows are prompt.submit input, whose observers settle a ``steered``/``cancelled`` row.
 # ``desktop`` is the label a Desktop chat migrated from main keeps (hermes_state_local_migration).
@@ -55,6 +60,7 @@ def queued_controls(authority, row):
     payload = row.get('payload') or {}
     text = payload.get('text')
     if (row.get('status') != 'queued' or set(payload) - _TEXT_ONLY or not isinstance(text, str) or not text.strip()
+            or set(payload.get('cli_turn_v1') or ()) - _TURN_FLAGS
             or (payload.get('display_v1') or {}).get('kind') == 'hidden'
             or not _interactive(authority, row['target_session_id'])):
         return []

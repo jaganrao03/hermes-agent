@@ -122,3 +122,85 @@ it('Edit on a server-queued card opens it in the composer', async () => {
 
   expect(inputs.beginQueuedEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'adm-1', serverStatus: 'queued' }))
 })
+
+// Header verbs: the whole queue at once, reachable collapsed and at finger size.
+const headerSteer = () => screen.queryByRole('button', { name: en.composer.queueSteerAll })
+const headerSend = () => screen.queryByRole('button', { name: en.composer.queueSendAll })
+
+it('the header offers Steer and Send now while a turn runs, without expanding the queue', async () => {
+  enqueueQueuedPrompt('stored', { text: 'first words', attachments: [] })
+  enqueueQueuedPrompt('stored', { text: 'second words', attachments: [] })
+  renderSlot()
+
+  expect(headerSteer()).not.toBeNull()
+  expect(headerSend()).not.toBeNull()
+})
+
+it('the header verbs are absent when idle: the queue drains by itself', async () => {
+  enqueueQueuedPrompt('stored', { text: 'first words', attachments: [] })
+  renderSlot(undefined, { busy: false })
+
+  expect(headerSteer()).toBeNull()
+  expect(headerSend()).toBeNull()
+})
+
+it('header Steer hands every queued row to the live turn, oldest first', async () => {
+  const first = enqueueQueuedPrompt('stored', { text: 'first words', attachments: [] })
+  const second = enqueueQueuedPrompt('stored', { text: 'second words', attachments: [] })
+  const order: string[] = []
+  const steerQueuedNow = vi.fn(async (id: string) => (order.push(id), true))
+  renderSlot(undefined, { steerQueuedNow })
+
+  fireEvent.click(headerSteer() as HTMLElement)
+
+  await vi.waitFor(() => expect(steerQueuedNow).toHaveBeenCalledTimes(2))
+  expect(order).toEqual([first?.id, second?.id])
+})
+
+it('header Steer stops at the first refusal so a later row never overtakes an earlier one', async () => {
+  enqueueQueuedPrompt('stored', { text: 'first words', attachments: [] })
+  enqueueQueuedPrompt('stored', { text: 'second words', attachments: [] })
+  const steerQueuedNow = vi.fn(async () => false)
+  renderSlot(undefined, { steerQueuedNow })
+
+  fireEvent.click(headerSteer() as HTMLElement)
+
+  await vi.waitFor(() => expect(steerQueuedNow).toHaveBeenCalledTimes(1))
+  await Promise.resolve()
+  expect(steerQueuedNow).toHaveBeenCalledTimes(1)
+})
+
+it('header Steer is hidden when no queued row can be carried by a steer', async () => {
+  enqueueQueuedPrompt('stored', { text: 'with a file', attachments: [{ id: 'a', kind: 'file', label: 'a.txt', path: '/a.txt' } as never] })
+  renderSlot()
+
+  expect(headerSteer()).toBeNull()
+  // Send now still reaches it: an interrupt carries anything.
+  expect(headerSend()).not.toBeNull()
+})
+
+it('header Steer sends server rows through the authority and skips rows its owner cannot steer', async () => {
+  reconcilePendingSubmissions('stored', [
+    { admission_id: 'adm-1', status: 'queued', user: 'later please', controls: ['steer', 'replace'] }
+  ])
+  const request = vi.fn(async () => ({ admission_id: 'adm-1', status: 'terminal', outcome: 'steered' }))
+  const inputs = renderSlot(request)
+
+  fireEvent.click(headerSteer() as HTMLElement)
+
+  await vi.waitFor(() =>
+    expect(request).toHaveBeenCalledWith('prompt.steer_queued', { session_id: 'runtime-1', admission_id: 'adm-1' })
+  )
+  expect(inputs.steerQueuedNow).not.toHaveBeenCalled()
+})
+
+it('header Send now interrupts once, promoting the head of the queue', async () => {
+  const first = enqueueQueuedPrompt('stored', { text: 'first words', attachments: [] })
+  enqueueQueuedPrompt('stored', { text: 'second words', attachments: [] })
+  const inputs = renderSlot()
+
+  fireEvent.click(headerSend() as HTMLElement)
+
+  expect(inputs.sendQueuedNow).toHaveBeenCalledTimes(1)
+  expect(inputs.sendQueuedNow).toHaveBeenCalledWith(first?.id)
+})

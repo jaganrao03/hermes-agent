@@ -885,6 +885,28 @@
   }
 }
 
+/* Queued messages on a phone. The row's own actions only fade in on hover, and a touch screen has none:
+   they sat invisible but still tappable. Show them, and size the whole-queue header verbs (Steer, Send
+   now) as real finger targets. Row icons stay at 2rem so a row keeps room for its text. */
+@media (hover: none), (pointer: coarse) {
+  html[data-hermes-desktop-host='browser'] [data-slot='composer-status-stack'] .status-row-actions {
+    opacity: 1;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='composer-status-stack'] .status-row-actions > button,
+  html[data-hermes-desktop-host='browser'] [data-slot='composer-status-stack'] .status-row-dismiss button {
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+
+  html[data-hermes-desktop-host='browser'] :is([data-slot='queue-steer-all'], [data-slot='queue-send-all']) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding-inline: 0.75rem;
+    font-size: 0.8125rem;
+  }
+}
+
 /* ─────────────────────────────────────────────────────────────────────────
    PHONE CHROME — the browser-hosted app on a real phone.
 
