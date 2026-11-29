@@ -124,16 +124,26 @@ async def test_unknown_automation_settles_interrupted_and_fifo_moves_on(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_a_persons_unknown_turn_still_pauses_the_fifo(tmp_path, monkeypatch):
+async def test_a_persons_unknown_turn_from_a_dead_owner_settles_when_the_queue_drains(tmp_path, monkeypatch):
+    """Was ``..._still_pauses_the_fifo`` (8cc7715d82 reversed it for a DEAD owner's loss).
+
+    A person's turn lost with a dead owner stays ``unknown`` through the boot sweep (it is not stale
+    yet), but the drain no longer pauses behind it: the owner epoch is gone, the turn can never run
+    again, so it settles interrupted and the queued follower runs once. A loss fenced by the CURRENT
+    owner still pauses — see test_unknown_interactive_stale_settles.py::
+    test_a_turn_fenced_by_this_owner_keeps_pausing.
+    """
     executed = []
     store, authority, head_id, follower_id = await _lost_head_then_restart(tmp_path, monkeypatch, executed, _person_head)
     try:
         assert _statuses(authority.db)[head_id] == ('unknown', None)
         authority._schedule(SessionRef('p', 's'))
         live = authority.sessions['s']
-        await async_wait_until(lambda: live.task is not None and live.task.done(), what='drain paused')
-        assert executed == []
-        assert _statuses(authority.db)[follower_id] == ('queued', None)
+        await async_wait_until(lambda: live.task is not None and live.task.done(), what='drain finished')
+        assert executed == ['FOLLOWER']
+        statuses = _statuses(authority.db)
+        assert statuses[head_id] == ('terminal', 'interrupted')
+        assert statuses[follower_id] == ('terminal', 'completed')
     finally:
         store.close_all_db_handles()
 

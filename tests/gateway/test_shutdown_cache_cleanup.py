@@ -74,6 +74,17 @@ class _FakeGateway:
         # This fake runs no executor turns, so it is always idle.
         return 0
 
+    def _cron_ids_at_shutdown_start(self):
+        # Drain snapshots the cron jobs in flight so a restart can record the interrupted ones
+        # (113eec8dbe). This fake runs no cron work, so there is nothing to snapshot.
+        return frozenset()
+
+    def _record_cron_restart(self, *_a, **_kw):
+        pass
+
+    def _record_cron_restart_survivors(self):
+        pass
+
     def _update_runtime_status(self, *_a, **_kw):
         pass
 

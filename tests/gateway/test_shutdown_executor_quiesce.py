@@ -83,6 +83,11 @@ class _FakeGateway:
     _active_api_run_count = gw_mod.GatewayShutdownMixin._active_api_run_count
     _active_api_worker_count = gw_mod.GatewayShutdownMixin._active_api_worker_count
     _active_deferred_agent_worker_count = gw_mod.GatewayShutdownMixin._active_deferred_agent_worker_count
+    # The stop drain snapshots running cron ids and records restart-interrupted jobs (113eec8dbe); the
+    # real methods are best-effort and return an empty set / no-op when no cron job is running.
+    _cron_ids_at_shutdown_start = gw_mod.GatewayShutdownMixin._cron_ids_at_shutdown_start
+    _record_cron_restart = gw_mod.GatewayShutdownMixin._record_cron_restart
+    _record_cron_restart_survivors = gw_mod.GatewayShutdownMixin._record_cron_restart_survivors
 
     def _update_runtime_status(self, *_a, **_kw):
         pass
