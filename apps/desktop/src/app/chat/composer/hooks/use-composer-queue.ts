@@ -481,7 +481,18 @@ export function useComposerQueue({
     triggerHaptic('selection')
 
     return true
-  }, [activeQueueSessionKey, attachments, clearDraft, draftRef, scope.attachments, onSubmit, sessionId, t.composer])
+  }, [
+    activeQueueSessionKey,
+    attachments,
+    clearDraft,
+    draftRef,
+    scope.attachments,
+    onSubmit,
+    sessionId,
+    t.composer,
+    t.desktop.slashCommandIgnoredBody,
+    t.desktop.slashCommandIgnoredTitle
+  ])
 
   // All queue drain paths share one lock + send-then-remove sequence.
   // `pickEntry` lets each caller choose head, by-id, or skip-edited, from the
