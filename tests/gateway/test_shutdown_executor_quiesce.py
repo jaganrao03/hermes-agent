@@ -68,6 +68,8 @@ class _FakeGateway:
         )
         self._session_db = _FakeSessionDB(events, "session_db")
         self.session_store = None
+        self.cron_ids: tuple[str, ...] = ()
+        self._cron_inflight_at_shutdown = frozenset()
 
     # -- shutdown collaborators the real stop() reaches into ---------------
 
@@ -76,6 +78,14 @@ class _FakeGateway:
 
     def _active_cron_job_count(self):
         return 0
+
+    # Cron restart log (113eec8dbe): stop() snapshots in-flight job ids at drain start and records the
+    # survivors at final-cleanup. No scheduler here, so ids are whatever the test sets in ``cron_ids``.
+    def _cron_ids_at_shutdown_start(self):
+        return frozenset(self.cron_ids)
+
+    def _record_cron_restart_survivors(self):
+        self._events.append("record_cron_survivors")
 
     # Real hook + counter: 0 while ``adapters`` is empty, the API-server count once a fake adapter is in.
     _api_server_hook = gw_mod.GatewayShutdownMixin._api_server_hook
@@ -147,6 +157,22 @@ async def test_running_executor_work_finishes_before_session_db_close():
     assert events.index("worker_write") < events.index("close:session_db"), (
         f"state.db was closed while a worker was still writing: {events}"
     )
+
+@pytest.mark.asyncio
+async def test_stop_snapshots_cron_jobs_then_records_survivors_once():
+    """stop() names the cron jobs in flight at drain start and records survivors exactly once.
+
+    Pins the wiring of the cron restart log (113eec8dbe) through the real ``stop()``; the helpers are
+    covered in isolation by tests/test_cron_restart_log.py, but nothing else proves stop() calls them.
+    """
+    events = []
+    gw = _FakeGateway(events)
+    gw.cron_ids = ("job-a", "job-b")
+
+    await gw_mod.GatewayRunner.stop(gw)
+
+    assert gw._cron_inflight_at_shutdown == frozenset({"job-a", "job-b"})
+    assert events.count("record_cron_survivors") == 1, events
 
 @pytest.mark.asyncio
 async def test_executor_refuses_new_work_before_session_db_close():

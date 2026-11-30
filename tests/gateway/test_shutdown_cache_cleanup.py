@@ -60,6 +60,14 @@ class _FakeGateway:
         # there's never in-flight cron work to report.
         return 0
 
+    def _cron_ids_at_shutdown_start(self):
+        # Cron restart log: stop() snapshots in-flight job ids at drain start; none without a scheduler.
+        return frozenset()
+
+    def _record_cron_restart_survivors(self):
+        # ...and records the survivors at final-cleanup; nothing to record for an empty snapshot.
+        pass
+
     def _active_api_run_count(self):
         # The shutdown log also reports adapter-owned API work (#63529).
         # This fake has no API server adapter, so it is always idle.
