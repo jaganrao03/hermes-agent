@@ -37,7 +37,7 @@ def handoff(monkeypatch):
 
 
 def test_worker_acknowledges_only_after_contended_adoption_commits(handoff, monkeypatch):
-    executions, scheduler, _record, payload, ack, run = handoff
+    executions, scheduler, record, payload, ack, run = handoff
     original_connect = executions._connect
     blocker = sqlite3.connect(executions.EXECUTIONS_FILE)
     opened = []
@@ -99,7 +99,7 @@ def test_worker_never_acknowledges_when_adoption_fails(handoff, monkeypatch, err
 
 
 def test_worker_does_not_acknowledge_if_claim_changes_during_retry(handoff, monkeypatch):
-    executions, scheduler, _record, payload, ack, run = handoff
+    executions, scheduler, record, payload, ack, run = handoff
     original_transaction = executions._transaction
     attempts = []
 
