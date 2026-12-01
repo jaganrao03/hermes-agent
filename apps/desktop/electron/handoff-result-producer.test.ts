@@ -22,6 +22,15 @@ async function stop(child: ChildProcess) {
   await exited
 }
 
+// This fixture deliberately has no launcher. If an assertion fails, do not echo the
+// production "Repair this installation" line unlabelled: it looks like a real alert.
+function fixtureDiagnostic(raw: string) {
+  return `[handoff fixture: expected missing-launcher case; not a real installation alert]\n${raw.replace(
+    /Update aborted: the installation launcher at .+? is missing\. Repair this installation\./g,
+    'Update aborted (expected in this fixture): the fixture checkout intentionally has no launcher.'
+  )}`
+}
+
 test.skipIf(process.platform === 'win32').each(['legacy', 'protocol-2'])(
   '%s POSIX producer receipt survives heartbeat and a newly opened gate',
   async mode => {
@@ -104,8 +113,8 @@ test.skipIf(process.platform === 'win32').each(['legacy', 'protocol-2'])(
       }
 
       const refreshed = parseUpdateMarker(fs.readFileSync(markerPath(home), 'utf8'))!
-      assert.notEqual(custodian(), null, output)
-      assert.equal(refreshed.pid, custodian(), output)
+      assert.notEqual(custodian(), null, fixtureDiagnostic(output))
+      assert.equal(refreshed.pid, custodian(), fixtureDiagnostic(output))
       assert.ok(refreshed.startedAt! > startedAt, 'the actual refresher must advance line 2')
       await probe()
       // No remembered first observation: this is a Desktop opened AFTER the refresh.
@@ -122,7 +131,7 @@ test.skipIf(process.platform === 'win32').each(['legacy', 'protocol-2'])(
       assert.equal(await reopenedGate(), true)
       await stop(desktop)
       const [code] = await exited
-      assert.equal(code, 3, output)
+      assert.equal(code, 3, fixtureDiagnostic(output))
       const receipt = JSON.parse(fs.readFileSync(handoffResultPath(home), 'utf8'))
       assert.equal(receipt.started_at, startedAt)
 
