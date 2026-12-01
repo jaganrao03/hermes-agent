@@ -76,7 +76,28 @@ const SIDEBAR_EXCLUDED_SOURCES = [
 
 // The messaging slice is the inverse: drop cron + every local source so only
 // external-platform conversations remain, then split per platform in the UI.
-const MESSAGING_EXCLUDED_SOURCES = ['cron', ...LOCAL_SESSION_SOURCE_IDS]
+//
+// `api_server` is fetched as its OWN slice below. Programmatic API traffic (probes, scripted
+// calls) is the highest-volume messaging source by far, so inside the shared 100-row recency window
+// it crowded out Telegram and every other real chat platform.
+const API_SERVER_SOURCE = 'api_server'
+const API_SERVER_SECTION_LIMIT = 50
+const MESSAGING_EXCLUDED_SOURCES = ['cron', API_SERVER_SOURCE, ...LOCAL_SESSION_SOURCE_IDS]
+
+const isApiServerRow = (s: SessionInfo) => normalizeSessionSource(s.source) === API_SERVER_SOURCE
+
+/** The api_server rows for the messaging slice; null = the read failed (keep the last rows). */
+async function fetchApiServerSlice(profile: string): Promise<null | SessionInfo[]> {
+  try {
+    const page = await listAllProfileSessions(API_SERVER_SECTION_LIMIT, 1, 'exclude', 'recent', profile, {
+      source: API_SERVER_SOURCE
+    })
+
+    return page.sessions.filter(s => normalizeSessionSource(s.source) === API_SERVER_SOURCE)
+  } catch {
+    return null
+  }
+}
 
 // Drop rows the user just deleted/archived: ANY list fetch (full refresh,
 // "Load more" paging, a per-platform messaging page, the cron slice) can race
@@ -199,10 +220,16 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
       refreshMessagingSessionsRequestRef.current === requestId &&
       sidebarProfileForScope(profileScopeRef.current) === sessionProfile
 
-    const fetchPage = () =>
-      listAllProfileSessions(MESSAGING_SECTION_LIMIT, 1, 'exclude', 'recent', sessionProfile, {
-        excludeSources: MESSAGING_EXCLUDED_SOURCES
-      })
+    const fetchPage = async () => {
+      const [page, apiServer] = await Promise.all([
+        listAllProfileSessions(MESSAGING_SECTION_LIMIT, 1, 'exclude', 'recent', sessionProfile, {
+          excludeSources: MESSAGING_EXCLUDED_SOURCES
+        }),
+        fetchApiServerSlice(sessionProfile)
+      ])
+
+      return { ...page, apiServer }
+    }
 
     try {
       let activationEpoch = gatewayActivationEpoch()
@@ -221,15 +248,22 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
 
       // Drop any non-messaging source the broad exclude didn't catch (custom
       // sources) — those stay in local recents, not a platform section.
+      const apiServerRows = result.apiServer ?? $messagingSessions.get().filter(isApiServerRow)
+
       const rows = publishMessagingRows(
-        dropRemovalRaced(dropTombstoned(result.sessions.filter(s => isMessagingSource(s.source))), removalSnapshot),
+        dropRemovalRaced(
+          dropTombstoned([...result.sessions.filter(s => isMessagingSource(s.source)), ...apiServerRows]),
+          removalSnapshot
+        ),
         sessionProfile
       )
 
       setMessagingSessions(prev => (sameCronSignature(prev, rows) ? prev : rows))
-      // Hit the cap → at least one platform may have more on disk than loaded,
+      // Hit either cap → a platform may have more on disk than loaded,
       // so platform sections offer their own per-platform "load more".
-      setMessagingTruncated(result.sessions.length >= MESSAGING_SECTION_LIMIT)
+      setMessagingTruncated(
+        result.sessions.length >= MESSAGING_SECTION_LIMIT || apiServerRows.length >= API_SERVER_SECTION_LIMIT
+      )
     } catch {
       // Non-fatal: the messaging sections just stay empty/stale.
     }
@@ -370,15 +404,21 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
         // Batched: one request opens each profile DB once and returns all three
         // source-scoped slices, instead of three separate listAllProfileSessions
         // calls that each reopened + re-counted every profile DB per refresh.
-        const fetchPage = () =>
-          listSidebarSessions({
-            recentsProfile: sessionProfile,
-            recentsLimit: limit,
-            recentsExclude: SIDEBAR_EXCLUDED_SOURCES,
-            cronLimit: CRON_SECTION_LIMIT,
-            messagingLimit: MESSAGING_SECTION_LIMIT,
-            messagingExclude: MESSAGING_EXCLUDED_SOURCES
-          })
+        const fetchPage = async () => {
+          const [page, apiServer] = await Promise.all([
+            listSidebarSessions({
+              recentsProfile: sessionProfile,
+              recentsLimit: limit,
+              recentsExclude: SIDEBAR_EXCLUDED_SOURCES,
+              cronLimit: CRON_SECTION_LIMIT,
+              messagingLimit: MESSAGING_SECTION_LIMIT,
+              messagingExclude: MESSAGING_EXCLUDED_SOURCES
+            }),
+            fetchApiServerSlice(sessionProfile)
+          ])
+
+          return { ...page, apiServer }
+        }
 
         let activationEpoch = gatewayActivationEpoch()
         let result = await fetchPage()
@@ -479,15 +519,18 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
           // platform in the UI.
           const messagingErrors = result.messaging.errors ?? result.errors
 
+          const apiServerRows = result.apiServer ?? $messagingSessions.get().filter(isApiServerRow)
+
           const messagingRows = publishMessagingRows(
             dropRemovalRaced(
-              dropTombstoned(
-                carryForwardFailedProfileSessions(
-                  $messagingSessions.get(),
+              dropTombstoned([
+                ...carryForwardFailedProfileSessions(
+                  $messagingSessions.get().filter(s => !isApiServerRow(s)),
                   (result.messaging.sessions ?? []).filter(s => isMessagingSource(s.source)),
                   messagingErrors
-                )
-              ),
+                ),
+                ...apiServerRows
+              ]),
               removalSnapshot
             ),
             sessionProfile
@@ -496,7 +539,10 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
           setMessagingSessions(prev => (sameCronSignature(prev, messagingRows) ? prev : messagingRows))
           // Hit the cap → at least one platform may have more on disk than loaded.
           setMessagingTruncated(prev =>
-            messagingErrors?.length ? prev : result.messaging.sessions.length >= MESSAGING_SECTION_LIMIT
+            messagingErrors?.length
+              ? prev
+              : result.messaging.sessions.length >= MESSAGING_SECTION_LIMIT ||
+                apiServerRows.length >= API_SERVER_SECTION_LIMIT
           )
         }
       } catch (error) {

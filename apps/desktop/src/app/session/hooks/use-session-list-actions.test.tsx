@@ -1113,7 +1113,11 @@ describe('messaging profile scope', () => {
       await workRefresh
     })
 
-    expect(listAllProfileSessions.mock.calls.map(call => call[4])).toEqual(['work', 'personal'])
+    // The shared slice (excludeSources) is the one pinned to the profile order; api_server rides its own request.
+    expect(listAllProfileSessions.mock.calls.filter(call => call[5]?.excludeSources).map(call => call[4])).toEqual([
+      'work',
+      'personal'
+    ])
     expect($messagingSessions.get().map(session => session.id)).toEqual(['personal-message'])
   })
 
@@ -1140,7 +1144,17 @@ describe('messaging profile scope', () => {
   it('re-reads the messaging slice when a same-route re-activation lands mid-refresh', async () => {
     const pending = deferred<{ sessions: SessionInfo[]; total: number }>()
     const rows = [row('tg', { source: 'telegram' })]
-    listAllProfileSessions.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ sessions: rows, total: 1 })
+    let sharedCalls = 0
+
+    listAllProfileSessions.mockImplementation((_l, _m, _a, _o, _p, filter) => {
+      if (filter?.source === 'api_server') {
+        return Promise.resolve({ sessions: [], total: 0 })
+      }
+
+      sharedCalls += 1
+
+      return sharedCalls === 1 ? pending.promise : Promise.resolve({ sessions: rows, total: 1 })
+    })
     const { result } = renderHook(() => useSessionListActions({ profileScope: 'default' }))
 
     const refresh = result.current.refreshMessagingSessions()
@@ -1151,7 +1165,59 @@ describe('messaging profile scope', () => {
       await refresh
     })
 
-    expect(listAllProfileSessions).toHaveBeenCalledTimes(2)
+    expect(sharedCalls).toBe(2)
     expect($messagingSessions.get().map(session => session.id)).toEqual(['tg'])
+  })
+
+  it('fetches api_server as its own slice so it cannot crowd out Telegram', async () => {
+    const tg = Array.from({ length: 20 }, (_, i) => row(`tg${i}`, { source: 'telegram' }))
+    const api = Array.from({ length: 50 }, (_, i) => row(`api${i}`, { source: 'api_server' }))
+
+    listAllProfileSessions.mockImplementation((_l, _m, _a, _o, _p, filter) =>
+      Promise.resolve(
+        filter?.source === 'api_server' ? { sessions: api, total: 220 } : { sessions: tg, total: 20 }
+      )
+    )
+
+    const { result } = renderHook(() => useSessionListActions({ profileScope: 'default' }))
+
+    await act(async () => {
+      await result.current.refreshMessagingSessions()
+    })
+
+    const shared = listAllProfileSessions.mock.calls.find(call => call[5]?.excludeSources)
+
+    expect(shared?.[5].excludeSources).toContain('api_server')
+    expect(listAllProfileSessions.mock.calls.some(call => call[5]?.source === 'api_server')).toBe(true)
+
+    const ids = $messagingSessions.get().map(session => session.id)
+
+    expect(ids.filter(id => id.startsWith('tg'))).toHaveLength(20)
+    expect(ids.filter(id => id.startsWith('api'))).toHaveLength(50)
+  })
+
+  it('keeps the last api_server rows when only the api_server read fails', async () => {
+    const api = [row('api1', { source: 'api_server' })]
+    let apiFails = false
+
+    listAllProfileSessions.mockImplementation((_l, _m, _a, _o, _p, filter) => {
+      if (filter?.source === 'api_server') {
+        return apiFails ? Promise.reject(new Error('boom')) : Promise.resolve({ sessions: api, total: 1 })
+      }
+
+      return Promise.resolve({ sessions: [row('tg1', { source: 'telegram' })], total: 1 })
+    })
+
+    const { result } = renderHook(() => useSessionListActions({ profileScope: 'default' }))
+
+    await act(async () => {
+      await result.current.refreshMessagingSessions()
+    })
+    apiFails = true
+    await act(async () => {
+      await result.current.refreshMessagingSessions()
+    })
+
+    expect($messagingSessions.get().map(session => session.id).sort()).toEqual(['api1', 'tg1'])
   })
 })
