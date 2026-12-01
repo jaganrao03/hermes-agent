@@ -43,6 +43,16 @@ test.skipIf(process.platform === 'win32').each(['legacy', 'protocol-2'])(
       fs.mkdirSync(dir, { recursive: true })
     }
 
+    // The fixture's expected failure must not raise real desktop notifications/dialogs:
+    // shadow every notify_fallback surface with a failing stub.
+    const stubBin = path.join(fixture, 'stub-bin')
+    fs.mkdirSync(stubBin, { recursive: true })
+
+    for (const tool of ['notify-send', 'zenity', 'kdialog']) {
+      const stub = path.join(stubBin, tool)
+      fs.writeFileSync(stub, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    }
+
     // No launcher: the actual hand-off fails without invoking an update, gateway or app.
     const script = path.resolve(__dirname, '../../../scripts/desktop-update/posix.sh')
     const desktop = spawn('sleep', ['60'])
@@ -69,6 +79,7 @@ test.skipIf(process.platform === 'win32').each(['legacy', 'protocol-2'])(
         env: {
           ...process.env,
           HOME: fixture,
+          PATH: `${stubBin}${path.delimiter}${process.env.PATH ?? ''}`,
           HERMES_HOME: home,
           TMPDIR: temp,
           HERMES_UPDATE_STARTED_AT: String(startedAt),
