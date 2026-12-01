@@ -51,6 +51,32 @@ def test_holder_skipped_by_one_proc_locks_pass_is_still_named(tmp_path, monkeypa
 
 
 @pytest.mark.platforms("linux")
+@pytest.mark.parametrize("same_file", [True, False])
+def test_fdinfo_verifies_locks_when_kernel_and_stat_devices_differ(tmp_path, same_file):
+    """Btrfs stat reports a subvolume device, while proc locks use the superblock device.
+
+    The inode alone is not an identity: another subvolume can reuse it.
+    """
+    from hermes_state_lockowners import _fd_write_lock_holders
+
+    target = tmp_path / "target"
+    target.write_bytes(b"")
+    other = tmp_path / "other"
+    other.write_bytes(b"")
+    st = target.stat()
+    proc = tmp_path / "proc"
+    owner = proc / "123"
+    (owner / "fd").mkdir(parents=True)
+    (owner / "fdinfo").mkdir()
+    (owner / "fd" / "7").symlink_to(target if same_file else other)
+    # A different dev with the target's inode must be verified against the open fd.
+    text = f"1: POSIX ADVISORY WRITE 123 ff:ff:{st.st_ino} 120 120\n"
+    (owner / "fdinfo" / "7").write_text("lock:\t" + text)
+    assert _fd_write_lock_holders(text, {(st.st_dev, st.st_ino): "-shm"}, proc) == (
+        [(123, "WAL write", "-shm")] if same_file else [])
+
+
+@pytest.mark.platforms("linux")
 def test_live_writer_in_another_process_is_named_by_pid(tmp_path):
     db = tmp_path / "state.db"
     conn = sqlite3.connect(db)

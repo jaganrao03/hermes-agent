@@ -51,6 +51,9 @@ def classic_session(tmp_path):
     tmux_name = "hermes-cli-cmds-" + uuid.uuid4().hex
 
     def tmux(*args):
+        # POSIX status/printf syntax below must not be parsed by the user's fish/csh login shell.
+        if args and args[0] == "new-session":
+            args = (*args[:-1], shlex.join(["/bin/sh", "-c", args[-1]]))
         return subprocess.run(["tmux", "-L", tmux_name, *args], env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=10, check=False)
 

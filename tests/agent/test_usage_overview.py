@@ -131,6 +131,22 @@ def _deepseek():
     return get_provider_profile("deepseek")
 
 
+def test_usage_api_key_resolution_preserves_explicit_credentials(monkeypatch):
+    from agent.account_usage import resolve_account_usage_api_key
+
+    seen = {}
+
+    def resolve(**kwargs):
+        seen.update(kwargs)
+        return {"api_key": "  resolved-key  "}
+
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", resolve)
+    assert resolve_account_usage_api_key(
+        "deepseek", base_url="https://proxy.invalid/v1", api_key="explicit-key") == "resolved-key"
+    assert seen == {"requested": "deepseek", "explicit_base_url": "https://proxy.invalid/v1",
+                    "explicit_api_key": "explicit-key"}
+
+
 def test_deepseek_balance_snapshot(monkeypatch):
     seen = _patch_deepseek(monkeypatch, {"is_available": True, "balance_infos": [
         {"currency": "USD", "total_balance": "12.5", "granted_balance": "0.00", "topped_up_balance": "12.50"}]})

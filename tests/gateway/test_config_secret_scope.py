@@ -16,6 +16,18 @@ import pytest
 
 from tests.gateway.test_session_resume_config_refresh import _call, _connect, _owner_authority
 
+
+@pytest.fixture(autouse=True)
+def _isolated_credentials(tmp_path, monkeypatch):
+    """Exercise only fixture routes, never a borrowed Claude Code primary credential."""
+    user = tmp_path / 'user'
+    user.mkdir()
+    monkeypatch.setenv('HOME', str(user))
+    monkeypatch.setenv('USERPROFILE', str(user))
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(user / '.claude'))
+
+from tests.gateway.test_session_resume_config_refresh import _call, _connect, _owner_authority
+
 CONFIG = ('model: {default: m1, provider: custom, base_url: "http://127.0.0.1:9/v1", api_key: route-token}\n'
           'agent: {reasoning_effort: high}\nplatform_toolsets: {cli: [terminal]}\nterminal: {backend: local}\n'
           'mcp_servers: {docs: {command: docs-mcp, env: {DOCS_TOKEN: mcp-token}}}\n')

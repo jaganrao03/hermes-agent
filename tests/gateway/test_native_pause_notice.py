@@ -1,8 +1,8 @@
 """A messaging user whose session FIFO is paused is told once, and can /reset out of it.
 
-An owner crash mid-turn leaves the started admission ``unknown`` and the session paused
-(fail-closed, never weakened here). Before this fix the next Telegram message was admitted,
-``admit_message`` awaited it forever and the platform user saw nothing at all.
+A loss fenced by the current owner leaves the admission ``unknown`` and the session paused.
+Messaging waiters must return with a notice instead of hanging. A crash loses the owner epoch:
+the next owner settles that turn and runs the queue without a pause notice.
 """
 import asyncio
 from contextlib import closing
@@ -34,10 +34,17 @@ async def test_paused_fifo_releases_the_messaging_waiter_with_one_notice_per_epi
     from gateway.session_contract import SessionActor, Submission
     from gateway.session_controls import AuthorityConnection
     from gateway.session_ingress import admit_message
-    from tests.gateway.test_authority_unknown_resolution import Peer, _restarted_owner_with_unknown_head
+    from tests.gateway.test_authority_unknown_resolution import Peer
+    from tests.gateway.test_unknown_automation_settles import _lost_head_then_restart, _person_head
+    from gateway.session_contract import SessionRef
+    from hermes_state_runtime import get_session_admission
 
     executed = []
-    store, authority, ref, unknown, _follower = await _restarted_owner_with_unknown_head(tmp_path, monkeypatch, executed)
+    store, authority, head_id, _follower = await _lost_head_then_restart(
+        tmp_path, monkeypatch, executed, _person_head, current_owner=True)
+    ref = SessionRef('p', 's')
+    unknown = get_session_admission(authority.db, admission_id=head_id)
+    assert unknown['status'] == 'unknown' and unknown['owner_epoch'] == authority.epoch
     try:
         actor = SessionActor('human', 'p', frozenset({'session:submit'}), 'fixture')
 
@@ -72,7 +79,7 @@ async def test_paused_fifo_releases_the_messaging_waiter_with_one_notice_per_epi
 
 @pytest.mark.skipif(importlib.machinery.PathFinder.find_spec("telegram") is None, reason="python-telegram-bot not installed (on-demand extra)")
 @pytest.mark.platforms("linux")
-def test_crash_mid_turn_then_platform_message_gets_one_pause_notice_and_reset_unpauses(tmp_path):
+def test_crash_mid_turn_then_platform_messages_settle_the_lost_turn_and_reset_still_works(tmp_path):
     root = Path(__file__).resolve().parents[2]
     home, user = tmp_path / 'state', tmp_path / 'user'
     home.mkdir(mode=0o700)
@@ -139,15 +146,14 @@ def test_crash_mid_turn_then_platform_message_gets_one_pause_notice_and_reset_un
         with daemon(root, home, env, barrier=False) as (proc, _desc):
             wait_for(lambda: rows()['BLOCK_STARTED']['status'] == 'unknown', diagnostic)
             paused_session = rows()['BLOCK_STARTED']['session']
-            # First message onto the paused FIFO: admitted (durable), the user is told once,
-            # and the adapter loop keeps going (the second message is admitted too).
-            send('AFTER_CRASH_ONE', 'queued')
-            wait_for(lambda: len(notices()) == 1, diagnostic)
-            assert '/reset' in notices()[0], notices()
-            send('AFTER_CRASH_TWO', 'queued')
+            # The old owner is gone: drain settles the lost turn, never replays it, and
+            # serves both new messages instead of pausing their messaging waiters.
+            send('AFTER_CRASH_ONE', 'terminal')
+            send('AFTER_CRASH_TWO', 'terminal')
+            wait_for(lambda: any('RECOVERY_ACK_AFTER_CRASH_TWO' in t for t in sent_texts()), diagnostic)
+            assert notices() == [], notices()
             assert rows()['AFTER_CRASH_TWO']['session'] == paused_session
-            # The named escape works from the platform: /reset (confirmed) moves the chat to
-            # a fresh session and the next message runs and is answered.
+            # /reset (confirmed) still moves the chat to a fresh session after recovery.
             push('/reset')
             wait_for(lambda: any('Confirm /new' in t for t in sent_texts()), diagnostic)
             push('/approve')
@@ -156,14 +162,14 @@ def test_crash_mid_turn_then_platform_message_gets_one_pause_notice_and_reset_un
             wait_for(lambda: any('RECOVERY_ACK_AFTER_RESET' in t for t in sent_texts()), diagnostic)
             after = rows()
             assert after['AFTER_RESET']['session'] != paused_session
-            # Exactly one notice for the whole pause episode, and the pause itself is intact:
-            # the lost turn stays unknown and its followers never ran on their own.
-            assert len(notices()) == 1, notices()
-            assert after['BLOCK_STARTED']['status'] == 'unknown'
-            assert after['AFTER_CRASH_ONE']['status'] == after['AFTER_CRASH_TWO']['status'] == 'queued'
+            assert notices() == [], notices()
+            assert after['BLOCK_STARTED']['status'] == 'terminal'
+            assert after['AFTER_CRASH_ONE']['status'] == after['AFTER_CRASH_TWO']['status'] == 'terminal'
         texts = [next(m['content'] for m in reversed(r['messages']) if m['role'] == 'user') for r in model.requests]
-        assert not any('AFTER_CRASH' in t for t in texts), texts
-        print(json.dumps({'notice': notices()[0], 'final_rows': rows()}))
+        assert sum('BLOCK_STARTED' in t for t in texts) == 1, texts
+        assert any('AFTER_CRASH_ONE' in t for t in texts), texts
+        assert any('AFTER_CRASH_TWO' in t for t in texts), texts
+        print(json.dumps({'notices': notices(), 'final_rows': rows()}))
     finally:
         model.release.set()
         for peer in (model, bot):

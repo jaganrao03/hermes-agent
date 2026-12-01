@@ -488,7 +488,7 @@ async def test_a_stale_owner_cannot_delete_a_stored_close(tmp_path, monkeypatch)
     assert db.get_meta(CLOSE_PREFIX + 'chat') is None
 
 
-async def _hard_killed_mid_turn(tmp_path, monkeypatch):
+async def _hard_killed_mid_turn(tmp_path, monkeypatch, *, current_owner=False):
     """Ctrl+D mid-turn, then the owner dies with no shutdown code (SIGKILL): the started admission
     and the stored close are all that is left; the next owner recovers the admission ``unknown``."""
     from hermes_state_runtime import admit_session_input, claim_session_input
@@ -501,6 +501,10 @@ async def _hard_killed_mid_turn(tmp_path, monkeypatch):
     assert row['status'] == 'started'
     await _call(viewer, 'session.detach', session_id='chat', subscription_id=subscription, end_reason='cli_close')
     assert _stored(db)['reason'] == 'cli_close' and db.get_session('chat')['ended_at'] is None
+    if current_owner:
+        from gateway.session_settlement_recovery import recover_failed_settlement
+        await recover_failed_settlement(authority, row)
+        return db, authority, _calls, row
     db2, restarted, calls2 = await _restarted_owner(tmp_path, monkeypatch, db)
     from hermes_state_runtime import get_session_admission
     assert get_session_admission(db2, admission_id=row['admission_id'])['status'] == 'unknown'
@@ -527,21 +531,30 @@ async def test_a_close_stored_before_a_hard_kill_ends_the_row_past_the_unknown_t
 
 
 @pytest.mark.asyncio
-async def test_a_viewer_back_before_the_unknown_is_resolved_keeps_the_turn_for_its_own_discard(tmp_path, monkeypatch):
-    """The owner only resolves an unknown turn for a close nobody cancelled: a viewer that attached
-    after the restart cancels the close and decides about the turn itself (Discard)."""
+@pytest.mark.parametrize('current_owner', [True, False], ids=['live-owner-pauses', 'dead-owner-settles'])
+async def test_a_viewer_back_before_the_unknown_is_resolved_keeps_the_session_open(tmp_path, monkeypatch, current_owner):
+    """Reattach cancels the close in either epoch. A live owner's loss stays for Discard;
+    a dead owner's loss settles on drain, but must never resurrect the cancelled close."""
     from hermes_state_runtime import get_session_admission
     from gateway.session_viewer_close import rearm_persisted_closes
 
-    db2, restarted, calls2, row = await _hard_killed_mid_turn(tmp_path, monkeypatch)
+    db2, restarted, calls2, row = await _hard_killed_mid_turn(
+        tmp_path, monkeypatch, current_owner=current_owner)
     from gateway.session_local_recovery import restore_local_session
     restore_local_session(restarted, 'chat')
     await _call(_viewer(restarted, tmp_path), 'session.resume', session_id='chat')
     assert rearm_persisted_closes(restarted) == [] and restarted.pending_closes == {}
     from gateway.session_contract import SessionRef
     restarted._schedule(SessionRef(restarted.profile_id, 'chat'))
-    await asyncio.wait_for(restarted.sessions['chat'].task, 10)  # the drain pauses on the unknown turn
-    assert get_session_admission(db2, admission_id=row['admission_id'])['status'] == 'unknown'
+    await asyncio.wait_for(restarted.sessions['chat'].task, 10)
+    settled = get_session_admission(db2, admission_id=row['admission_id'])
+    assert isinstance(settled, dict)
+    if current_owner:
+        assert settled['owner_epoch'] == restarted.epoch
+        assert (settled['status'], settled['outcome']) == ('unknown', None)
+    else:
+        assert settled['owner_epoch'] != restarted.epoch
+        assert (settled['status'], settled['outcome']) == ('terminal', 'interrupted')
     assert db2.get_session('chat')['ended_at'] is None and calls2 == [] and _stored(db2) is None
 
 

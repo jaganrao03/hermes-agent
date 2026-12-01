@@ -590,7 +590,12 @@ def _resolve_agent_model_runtime(model_override, provider_override) -> tuple[str
     if not named_provider:
         from hermes_cli.fallback_config import attribute_model_provider
 
-        if attributed := attribute_model_provider(resolve_kwargs.get("requested"), model):
+        # Startup leaves requested=None so the runtime can read config. Attribution must
+        # still know that preference: GPT names can belong to both Codex and the paid API.
+        cfg_model = _load_cfg().get("model")
+        current_provider = resolve_kwargs.get("requested") or (
+            cfg_model.get("provider") if isinstance(cfg_model, dict) else None)
+        if attributed := attribute_model_provider(current_provider, model):
             resolve_kwargs["requested"] = attributed
             requested_provider = attributed
     resolution = _resolve_runtime_with_fallback(resolve_kwargs)

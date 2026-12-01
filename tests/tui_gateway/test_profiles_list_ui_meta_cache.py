@@ -26,6 +26,7 @@ def _clear_memo():
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("model:\n  provider: openai\n", encoding="utf-8")
     bob = tmp_path / "profiles" / "bob"
     bob.mkdir(parents=True)
@@ -37,6 +38,7 @@ def home(tmp_path, monkeypatch) -> Path:
 
 def _row(name="bob", **params):
     envelope = srv._methods["profiles.list"](1, {"include_sessions": False, **params})
+    assert "result" in envelope, envelope
     return next(p for p in envelope["result"]["profiles"] if p["name"] == name)
 
 def test_the_cas_writer_round_trips_through_the_listing(home):

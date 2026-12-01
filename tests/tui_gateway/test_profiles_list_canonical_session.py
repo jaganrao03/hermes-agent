@@ -41,6 +41,7 @@ def home(tmp_path, monkeypatch):
     h = tmp_path / ".hermes"
     (h / "profiles" / "ops").mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(h))
+    monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
     return h
 
 

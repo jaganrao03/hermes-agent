@@ -987,6 +987,8 @@ def test_serve_backend_survives_selection_when_the_dashboard_unit_restarts(monke
     """A serve PID owned by a DIFFERENT unit is still selected for recovery."""
     from hermes_cli import dashboard_procs
 
+    # 7001 is a fixture PID, not a live process whose real descendants we own.
+    monkeypatch.setattr(dashboard_procs, "_posix_descendants", lambda pids: {})
     signalled: list[int] = []
     restarted: list[str] = []
     _stub_dashboard_helpers(

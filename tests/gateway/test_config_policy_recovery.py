@@ -6,6 +6,16 @@ from types import SimpleNamespace
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolated_credentials(tmp_path, monkeypatch):
+    """The absent primary must not borrow the developer's Claude Code OAuth login."""
+    user = tmp_path / 'user'
+    user.mkdir()
+    monkeypatch.setenv('HOME', str(user))
+    monkeypatch.setenv('USERPROFILE', str(user))
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(user / '.claude'))
+
+
 def test_config_credentials_recover_only_exact_source(tmp_path, monkeypatch):
     from gateway.session_policy import build_policy, bind_launch_key
     from hermes_state_runtime import RuntimeStoreError

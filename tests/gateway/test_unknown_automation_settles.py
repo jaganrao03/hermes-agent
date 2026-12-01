@@ -1,7 +1,7 @@
 """GW-10 (#139532): an ``unknown`` admission no person is waiting on settles as interrupted.
 
-A turn lost across an owner restart is fenced ``unknown`` and pauses the session's FIFO until a
-person resolves it, because only they know whether to resend it. An automation delivery (a cron
+A person's turn fenced ``unknown`` by the current owner pauses the FIFO until they resolve it.
+A dead owner's lost turn instead settles on drain, since it can never execute again. An automation delivery (a cron
 run, a ``local_automation_v1`` completion, a native automation envelope) has nobody to ask: it
 settles ``interrupted`` (never replayed), the transcript gets a notice, and the FIFO moves on.
 Real ``SessionStore`` SQLite, two real owner epochs; no store monkeypatching.
@@ -45,9 +45,9 @@ def _runner(tmp_path, monkeypatch, executed):
     return store, runner
 
 
-async def _lost_head_then_restart(tmp_path, monkeypatch, executed, admit_head):
-    """Owner 1 admits a head (via ``admit_head``) and a person's follower, claims the head, dies.
-    Owner 2 starts on the same store. Returns (store, owner2, head_id, follower_id)."""
+async def _lost_head_then_restart(tmp_path, monkeypatch, executed, admit_head, *, current_owner=False):
+    """Claim a head with a queued follower, then fence it in a live owner or restart.
+    Returns (store, authority, head_id, follower_id), with scheduling left to the test."""
     store, runner = _runner(tmp_path, monkeypatch, executed)
     db = store._db
     source = SessionSource(platform=Platform.TELEGRAM, chat_id='gw10')
@@ -62,6 +62,13 @@ async def _lost_head_then_restart(tmp_path, monkeypatch, executed, admit_head):
     claimed = claim_session_input(db, epoch=first.epoch, session_id='s')
     assert claimed['admission_id'] == head_id
     db.append_message('s', 'user', 'HEAD')  # the lost turn got as far as its user row
+    if current_owner:
+        # A managed worker can be lost without the authority dying. Keep the claim's live
+        # epoch and fence it through the same path as the worker, rather than boot recovery.
+        from gateway.session_settlement_recovery import recover_failed_settlement
+        await recover_failed_settlement(first, claimed)
+        del first._schedule
+        return store, first, head_id, follower.admission_id
     second = await initialize_session_authority(runner, profile_id='p', instance_id='owner-2')
     second.sessions['s'] = LiveSession(source, 's')
     return store, second, head_id, follower.admission_id
@@ -124,16 +131,26 @@ async def test_unknown_automation_settles_interrupted_and_fifo_moves_on(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_a_persons_unknown_turn_still_pauses_the_fifo(tmp_path, monkeypatch):
+@pytest.mark.parametrize('current_owner', [True, False], ids=['live-owner-pauses', 'dead-owner-settles'])
+async def test_a_persons_unknown_turn_only_pauses_the_fifo_in_its_live_owner(tmp_path, monkeypatch, current_owner):
     executed = []
-    store, authority, head_id, follower_id = await _lost_head_then_restart(tmp_path, monkeypatch, executed, _person_head)
+    store, authority, head_id, follower_id = await _lost_head_then_restart(
+        tmp_path, monkeypatch, executed, _person_head, current_owner=current_owner)
     try:
         assert _statuses(authority.db)[head_id] == ('unknown', None)
         authority._schedule(SessionRef('p', 's'))
         live = authority.sessions['s']
         await async_wait_until(lambda: live.task is not None and live.task.done(), what='drain paused')
-        assert executed == []
-        assert _statuses(authority.db)[follower_id] == ('queued', None)
+        if current_owner:
+            assert executed == []
+            assert _statuses(authority.db)[head_id] == ('unknown', None)
+            assert _statuses(authority.db)[follower_id] == ('queued', None)
+        else:
+            assert executed == ['FOLLOWER']
+            assert _statuses(authority.db)[head_id] == ('terminal', 'interrupted')
+            assert _statuses(authority.db)[follower_id] == ('terminal', 'completed')
+            notices = [m for m in authority.db.get_messages('s') if m.get('display_kind') == 'failed_turn']
+            assert len(notices) == 1 and 'lost' in notices[0]['content'].lower()
     finally:
         store.close_all_db_handles()
 

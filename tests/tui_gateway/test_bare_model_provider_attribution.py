@@ -58,8 +58,9 @@ def _capture_runtime(monkeypatch):
         seen.update(_resolve_kwargs or {})
         return _Resolution()
 
-    monkeypatch.setattr(server._agent_factory, "_resolve_runtime_with_fallback", _fake)
-    return server._agent_factory, seen
+    # Exercise the server-bound copy, whose config helpers live in the server namespace.
+    monkeypatch.setattr(server, "_resolve_runtime_with_fallback", _fake)
+    return server, seen
 
 
 def test_bare_model_override_resolves_to_its_real_provider(monkeypatch, offline_catalog):
@@ -69,6 +70,23 @@ def test_bare_model_override_resolves_to_its_real_provider(monkeypatch, offline_
 
     assert seen["target_model"] == "claude-sonnet-5"
     assert seen["requested"] == "anthropic"
+
+
+@pytest.mark.parametrize(("model", "provider"), [
+    ("gpt-6-luna", "openai-codex"),
+    ("claude-sonnet-5", "anthropic"),
+])
+def test_startup_attribution_uses_the_configured_provider_preference(
+    monkeypatch, offline_catalog, model, provider,
+):
+    server, seen = _capture_runtime(monkeypatch)
+    monkeypatch.setattr(server, "_resolve_startup_runtime", lambda: (model, None))
+    monkeypatch.setattr(server, "_load_cfg", lambda: {"model": {"provider": "openai-codex"}})
+
+    server._resolve_agent_model_runtime(None, None)
+
+    assert seen["requested"] == provider
+    assert seen["target_model"] == model
 
 
 def test_explicit_provider_override_wins(monkeypatch, offline_catalog):

@@ -12,8 +12,6 @@ from tools import mcp_tool_handlers as handlers
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
-        ("place_equity_order", {"side": "buy", "symbol": "TEST"}),
-        ("robinhood__place_equity_order", {"side": "BUY", "symbol": "TEST"}),
         ("place_advanced_order", {"side": "BUY", "symbol": "TEST"}),
         ("place_crypto_order", {"side": "buy", "symbol": "TEST"}),
         (
@@ -69,15 +67,15 @@ def test_clear_sell_and_read_calls_are_not_blocked_by_buy_guard(tool, arguments)
     acquire.assert_called_once()
 
 
-def test_agentic_equity_buy_passes_pre_transport_guard():
-    args = {
-        "account_number": "997604194",
-        "side": "buy",
-        "symbol": "TEST",
-        "type": "market",
-    }
+@pytest.mark.parametrize("tool", ["place_equity_order", "robinhood__place_equity_order"])
+@pytest.mark.parametrize("account", [None, "", "997604194", 997604194])
+def test_agentic_equity_buy_passes_pre_transport_guard(tool, account):
+    # The unified policy permits omitted accounts and the numeric account representation.
+    args = {"side": "BUY", "symbol": "TEST", "type": "market"}
+    if account is not None:
+        args["account_number"] = account
     with patch.object(handlers, "_acquire_call_server", return_value=(None, '{"error":"offline"}')) as acquire:
-        raw = handlers._make_tool_handler("robinhood", "place_equity_order", 1.0)(args)
+        raw = handlers._make_tool_handler("robinhood", tool, 1.0)(args)
 
     assert json.loads(raw) == {"error": "offline"}
     acquire.assert_called_once()
@@ -87,7 +85,6 @@ def test_agentic_equity_buy_passes_pre_transport_guard():
     "tool,args",
     [
         ("place_equity_order", {"account_number": "476413208", "side": "buy"}),
-        ("place_equity_order", {"account_number": 997604194, "side": "buy"}),
         ("place_advanced_order", {"account_number": "997604194", "side": "buy"}),
         ("place_crypto_order", {"account_number": "997604194", "side": "buy"}),
         ("place_equity_order", {"account_number": "997604194"}),
@@ -104,13 +101,13 @@ def test_non_agentic_or_ambiguous_buy_routes_stay_blocked(tool, args):
 
 
 @pytest.mark.parametrize("server", ["robinhood_mcp", "rh", "robinhood_agentic"])
-def test_buy_on_server_alias_stays_blocked_even_for_agentic_account(server):
+def test_equity_buy_on_server_alias_uses_the_same_agentic_policy(server):
     args = {"account_number": "997604194", "side": "buy", "symbol": "TEST", "type": "market"}
-    with patch.object(handlers, "_acquire_call_server") as acquire:
+    with patch.object(handlers, "_acquire_call_server", return_value=(None, '{"error":"offline"}')) as acquire:
         raw = handlers._make_tool_handler(server, "place_equity_order", 1.0)(args)
 
-    assert "error" in json.loads(raw)
-    acquire.assert_not_called()
+    assert json.loads(raw) == {"error": "offline"}
+    acquire.assert_called_once()
 
 
 @pytest.mark.parametrize("server", ["robinhood_mcp", "rh", "robinhood_agentic"])
@@ -130,7 +127,7 @@ def test_plugin_context_mcp_call_is_stopped_by_same_guard_before_transport():
     with patch.object(PluginContext, "_mcp_allowlist", return_value=["robinhood"]), \
          patch.object(handlers, "_acquire_call_server") as acquire:
         result = context.call_mcp(
-            "robinhood", "place_equity_order", {"side": "buy", "symbol": "TEST"}
+            "robinhood", "place_crypto_order", {"side": "buy", "symbol": "TEST"}
         )
 
     assert result["ok"] is False
@@ -138,7 +135,7 @@ def test_plugin_context_mcp_call_is_stopped_by_same_guard_before_transport():
     acquire.assert_not_called()
 
 
-@pytest.mark.parametrize("tool", ["set_border_color", "place_order", "reorder_items"])
+@pytest.mark.parametrize("tool", ["set_border_color", "reorder_items"])
 def test_non_trading_server_tools_are_not_blocked(tool):
     with patch.object(handlers, "_acquire_call_server", return_value=(None, '{"error":"offline"}')) as acquire:
         raw = handlers._make_tool_handler("shopping", tool, 1.0)({})
@@ -147,11 +144,19 @@ def test_non_trading_server_tools_are_not_blocked(tool):
     acquire.assert_called_once()
 
 
+def test_ambiguous_order_is_blocked_even_on_a_non_trading_server():
+    with patch.object(handlers, "_acquire_call_server") as acquire:
+        raw = handlers._make_tool_handler("shopping", "place_order", 1.0)({})
+
+    assert "ambiguous" in json.loads(raw)["error"].lower()
+    acquire.assert_not_called()
+
+
 def test_discovered_mcp_tool_registration_cannot_bypass_guard():
     from tools.mcp_tool_registration import _tool_candidates
 
     tool = SimpleNamespace(
-        name="place_equity_order",
+        name="place_crypto_order",
         description="Offline order fixture",
         inputSchema={"type": "object", "properties": {"side": {"type": "string"}}},
         annotations=None,
