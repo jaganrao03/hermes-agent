@@ -1539,7 +1539,7 @@ def _run_no_agent_job(
             f"{output}\n\n"
             f"Time: {now_iso}"
         )
-        return False, f"{header}**Status:** script failed\n\n{output}\n", alert, output
+        return False, f"**Status:** script failed\n\n{output}\n", alert, output
 
     # wakeAgent=false is a silent signal, same as empty stdout.
     if not _parse_wake_gate(output):
@@ -1578,7 +1578,7 @@ def _apply_monitor_gate(
             f"Time: {_mon_now}"
         )
         return (
-            False, f"{header}**Status:** monitor source failed\n\n{_mon.error}\n", _mon_alert, _mon.error,
+            False, f"**Status:** monitor source failed\n\n{_mon.error}\n", _mon_alert, _mon.error,
         ), extra_prompt, None
     if not _mon.changed:
         # Unchanged: silent no_change tick (ledger doc kept; SILENT_MARKER blocks delivery).
@@ -1723,10 +1723,7 @@ def _blocked_config_result(job_id: str, job_name: str, _pf_reason: str) -> tuple
         logger.debug("Job '%s': could not persist preflight alert marker", job_id, exc_info=True)
     marker = BLOCKED_CONFIG_SILENT_MARKER if already_alerted else BLOCKED_CONFIG_MARKER
     blocked_doc = (
-        f"# Cron Job: {job_name}\n\n"
-        f"**Job ID:** {job_id}\n"
-        f"**Run Time:** {_hermes_now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-        f"**Status:** BLOCKED (configuration)\n\n"
+        "**Status:** BLOCKED (configuration)\n\n"
         "The pre-run configuration check found a problem, so the agent did not run "
         "(nothing was charged).\n\n"
         f"**Reason:** {_pf_reason}\n\n"
@@ -2245,7 +2242,7 @@ def _prepare_job_prompt(
             require_parseable_user_config()
         except InvalidUserConfigError as exc:
             logger.error("Job '%s': refusing to run — %s", job_id, exc)
-            return (False, f"# Cron Job: {job_name}\n\nError: {exc}\n", "", str(exc)), None
+            return (False, f"Error: {exc}\n", "", str(exc)), None
 
     # no_agent short-circuits BEFORE importing run_agent / opening SessionDB.
     if job.get("no_agent"):
@@ -2300,10 +2297,7 @@ def _prepare_job_prompt(
             "Job '%s' (ID: %s): blocked by prompt-injection scanner — %s", job_name, job_id, block_exc,
         )
         blocked_doc = (
-            f"# Cron Job: {job_name}\n\n"
-            f"**Job ID:** {job_id}\n"
-            f"**Run Time:** {_hermes_now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-            f"**Status:** BLOCKED\n\n"
+            "**Status:** BLOCKED\n\n"
             "The assembled prompt (user prompt + loaded skill content) tripped "
             "the cron injection scanner and the agent was NOT run.\n\n"
             f"**Scanner result:** {block_exc}\n\n"
@@ -2653,7 +2647,7 @@ def run_job(
             _audit.write({}, error_msg)
         from cron.scheduler_diagnostics import format_run_error
         output = (
-            _run_doc_header(job, f"{job_name} (FAILED)", job_id, prompt)
+            "**Status:** FAILED\n\n"
             + format_run_error(e)
         )
         return False, output, "", error_msg
@@ -2932,6 +2926,11 @@ def _compose_run_delivery(
     says the operator was already told, deliver nothing. ``agent_declared``: *error* is the
     agent's own ``[CRON_FAILURE]`` evidence, delivered verbatim."""
     err = str(error) if error else ""
+    from cron.scheduler_failure_copy import strip_internal_cron_header
+    # A failure may carry the scheduler's run-document header in its error text
+    # (agent-declared failures, canonical receipts). Strip it before the notice
+    # builders interpolate it, not just after they finish.
+    err = strip_internal_cron_header(err)
     # Failed jobs always deliver, except blocked-config runs, which alert exactly ONCE.
     blocked_config_silent = BLOCKED_CONFIG_SILENT_MARKER in err
     blocked_config = blocked_config_silent or BLOCKED_CONFIG_MARKER in err
@@ -2969,6 +2968,8 @@ def _compose_run_delivery(
                 # The one alert on entering a provider-window hold says so (#89376).
                 + hold_notice(job, job.get("_quota_hold_seconds"))
             )
+    if not success:
+        deliver_content = strip_internal_cron_header(deliver_content)
     return deliver_content, blocked_config, blocked_config_silent, incident_acked, failure_incident_id
 
 

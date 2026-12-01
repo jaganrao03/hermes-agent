@@ -91,7 +91,7 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
                 state = await call('recover', params)
                 if state['status'] == 'missing':
                     error = f'{type(exc).__name__}: {exc}'
-                    result = [False, f'# Cron Job: {job["id"]} (FAILED)\n\n{error}\n', '', error]
+                    result = [False, f'Cron job {job["id"]} failed\n\n{error}\n', '', error]
                     record['refusal'] = result
                     record['job'] = dict(job)
                     save()
@@ -144,7 +144,7 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
         if attempted:
             raise CronExecutionUnknown(f'Cron execution unverified; reconcile {journal}: {exc}') from exc
         error = f'{type(exc).__name__}: {exc}'
-        return False, f'# Cron Job: {job["id"]} (FAILED)\n\n{error}\n', '', error
+        return False, f'Cron job {job["id"]} failed\n\n{error}\n', '', error
 
 def reconcile_pending(*, allow_connect=True):
     """Observe prepared fires; never submit missing or interrupted work.
@@ -204,7 +204,7 @@ def reconcile_pending(*, allow_connect=True):
                     continue
                 error = 'Cron admission missing: the owner never admitted this fire'
                 state = {'status': 'terminal', 'job': current,
-                         'result': [False, f'# Cron Job: {params["job_id"]} (FAILED)\n\n{error}\n', '', error]}
+                         'result': [False, f'Cron job {params["job_id"]} failed\n\n{error}\n', '', error]}
             if state['status'] != 'terminal':
                 if state['status'] == 'unknown' and not record.get('pause_recorded'):
                     reason = 'Canonical cron unknown; no automatic re-execution'

@@ -22,6 +22,36 @@ def cron_output_dir_display(job_id: str) -> str:
 _HTTP_STATUS_IN_TEXT = re.compile(r"(?:\bHTTP\b|\bError code\b|\bstatus(?: code)?\b)\W{0,3}(\b[45]\d\d\b)", re.IGNORECASE)
 _LEADING_EXC_TYPE = re.compile(r"^(?:[\w.]+\.)?([A-Z]\w*(?:Error|Timeout|Exception))\s*:")
 
+# The scheduler writes run archives with this internal header. A failure/blocked notice
+# prepared for chat must not carry it: the operator already knows which job failed, and the
+# metadata reads like debug output in Telegram.
+_INTERNAL_CRON_HEADER = "# Cron Job:"
+_INTERNAL_CRON_HEADER_FIELDS = (
+    "**Job ID:**", "**Run Time:**", "**Mode:**", "**Schedule:**", "**Status:**",
+)
+
+
+def strip_internal_cron_header(text: str) -> str:
+    """Drop a leading scheduler run-document header from a chat notice.
+
+    Only the leading block is touched; a report that merely mentions "# Cron Job"
+    later in its body is left untouched. Returns the original text when there is no
+    header, so this is safe to call on every failure/blocked notice.
+    """
+    if not isinstance(text, str):
+        return text
+    body = text.lstrip("\ufeff \t\r\n")
+    if not body.startswith(_INTERNAL_CRON_HEADER):
+        return text
+    lines = body.splitlines()
+    first_body_line = 1
+    while first_body_line < len(lines):
+        line = lines[first_body_line].strip()
+        if line and not line.startswith(_INTERNAL_CRON_HEADER_FIELDS):
+            break
+        first_body_line += 1
+    return "\n".join(lines[first_body_line:]).strip()
+
 
 def classify_cron_failure_reason(text: str) -> str:
     """``FailoverReason`` value for a cron failure string (``"unknown"`` when unclassifiable).

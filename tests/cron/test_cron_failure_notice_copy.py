@@ -76,3 +76,27 @@ def test_blocked_config_notice_says_it_did_not_run_and_will_self_heal():
         final_response="", output_file=None)
     assert blocked is True
     assert "provider credential missing: no key" in text
+    assert "# Cron Job:" not in text
+
+
+def test_failure_notice_drops_internal_run_document_header():
+    error = (
+        "# Cron Job: Morning brief (FAILED)\n\n"
+        "**Job ID:** ab12cd34\n"
+        "**Run Time:** 2026-12-01 17:00:00\n"
+        "**Status:** failed\n\n"
+        "provider connection refused"
+    )
+    text, *_ = _compose_run_delivery(
+        JOB, success=False, error=error, final_response="", output_file=None,
+        agent_declared=True)
+    assert "# Cron Job:" not in text
+    assert "**Job ID:**" not in text
+    assert "provider connection refused" in text
+
+
+def test_internal_header_stripper_leaves_body_mentions_alone():
+    from cron.scheduler_failure_copy import strip_internal_cron_header
+
+    body = "A report that discusses the # Cron Job: archive format."
+    assert strip_internal_cron_header(body) == body

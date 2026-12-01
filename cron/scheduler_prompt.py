@@ -452,12 +452,8 @@ def _block_and_pause_job(
     except Exception:
         logger.exception("Job '%s': failed to auto-pause unrunnable job", job_id)
 
-    now_iso = _hermes_now().strftime("%Y-%m-%d %H:%M:%S")
     doc = (
-        f"# Cron Job: {job_name}\n\n"
-        f"**Job ID:** {job_id}\n"
-        f"**Run Time:** {now_iso}\n"
-        f"**Status:** blocked (unrunnable job) — auto-paused\n\n"
+        "**Status:** blocked (unrunnable job) — auto-paused\n\n"
         f"{reason}\n"
     )
     alert = f"⚠ Cron job '{job_name}' was auto-paused\n\n{reason}"
