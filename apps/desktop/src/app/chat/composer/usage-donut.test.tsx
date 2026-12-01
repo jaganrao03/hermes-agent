@@ -149,26 +149,24 @@ describe('UsageDonut one ring per provider', () => {
       ]
     })
 
-  it('draws both providers side by side with distinct tones', async () => {
+  it('draws ONLY the selected provider ring, whatever else reports usage', async () => {
     two()
     render(<UsageDonut model="claude-sonnet-5-5" provider="anthropic" />)
     const cur = await screen.findByTestId('usage-donut')
-    const other = await screen.findByTestId('usage-donut-other')
 
     expect(cur.getAttribute('aria-label')).toMatch(/Anthropic: 91% left/)
-    expect(other.getAttribute('aria-label')).toMatch(/OpenAI Codex: 0% left/)
     expect(cur.querySelectorAll('circle')[1].getAttribute('class')).toContain('stroke-emerald-500')
-    expect(other.querySelectorAll('circle')[1].getAttribute('class')).toContain('stroke-destructive')
+    expect(screen.queryByTestId('usage-donut-other')).toBeNull()
+    expect(screen.getByTestId('usage-donut-group').querySelectorAll('button')).toHaveLength(1)
   })
 
-  it('emphasises only the current provider and follows a switch', async () => {
+  it('follows a provider switch to the other single ring', async () => {
     two()
     render(<UsageDonut model="gpt-6-luna" provider="openai-codex" />)
     const cur = await screen.findByTestId('usage-donut')
 
     expect(cur.getAttribute('aria-label')).toMatch(/OpenAI Codex/)
-    expect(cur.getAttribute('data-current')).toBe('true')
-    expect(screen.getByTestId('usage-donut-other').getAttribute('data-current')).toBeNull()
+    expect(screen.queryByTestId('usage-donut-other')).toBeNull()
   })
 
   it('shows an amber ring at 20% left', async () => {
@@ -184,11 +182,11 @@ describe('UsageDonut one ring per provider', () => {
     expect(cur.querySelectorAll('circle')[1].getAttribute('class')).toContain('stroke-amber-500')
   })
 
-  it('shows other providers even when the current one reports nothing', async () => {
+  it('shows one placeholder, not the other providers, when the current one reports nothing', async () => {
     two()
     render(<UsageDonut provider="gemini" />)
-    expect(await screen.findAllByTestId('usage-donut-other')).toHaveLength(2)
+    expect(await screen.findByTestId('usage-donut-empty')).toBeTruthy()
+    expect(screen.queryByTestId('usage-donut-other')).toBeNull()
     expect(screen.queryByTestId('usage-donut')).toBeNull()
   })
 })
-

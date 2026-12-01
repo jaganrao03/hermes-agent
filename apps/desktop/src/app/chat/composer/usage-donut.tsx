@@ -115,27 +115,11 @@ export function UsageDonut({ model, provider: snapshotProvider }: { disabled?: b
       ? (donutFor(state.providers, lookup) ?? (modelHint ? donutFor(state.providers, provider) : null))
       : null
 
-  // One ring per provider that reports a percentage, so a routed setup (codex -> nous -> anthropic)
-  // shows every quota at once; the ring for the selected model's provider is emphasised.
+  // ONE ring, for the selected model's provider, on every device. The panel it opens still lists every
+  // provider, so nothing is hidden - the composer row just no longer carries one ring per quota.
   const currentSlug = (modelHint || provider).trim().toLowerCase()
-  const rings: { donut: DonutView; isCurrent: boolean; slug: string }[] = []
-
-  if (state.status === 'ready') {
-    for (const p of state.providers) {
-      const d = donutFor(state.providers, p.provider)
-
-      if (!d || d.fraction === null) {
-        continue
-      }
-
-      const isCurrent = !!current && d.label === current.label
-      rings.push({ donut: d, isCurrent, slug: p.provider })
-    }
-
-    if (current && !rings.some(r => r.isCurrent)) {
-      rings.push({ donut: current, isCurrent: true, slug: currentSlug })
-    }
-  }
+  const rings: { donut: DonutView; isCurrent: boolean; slug: string }[] =
+    state.status === 'ready' && current ? [{ donut: current, isCurrent: true, slug: currentSlug }] : []
 
   if (!provider) {
     return null
@@ -156,15 +140,10 @@ export function UsageDonut({ model, provider: snapshotProvider }: { disabled?: b
 
   const items = empty ? [{ donut: null as DonutView | null, isCurrent: true, slug: provider }] : rings
 
-  // Every ring opens the same panel (it lists all providers), so on a phone only ONE ring is worth the
-  // width: five touch-sized rings (~40px each) do not fit a 360px composer row, and `justify-end` then
-  // pushes the first of them off the left edge underneath its neighbour, where it can't be tapped.
-  const primary = Math.max(0, items.findIndex(item => item.isCurrent))
-
   return (
     <>
       <div className="flex shrink-0 items-center gap-0.5" data-testid="usage-donut-group" ref={anchor}>
-        {items.map(({ donut, isCurrent, slug }, index) => {
+        {items.map(({ donut, isCurrent, slug }) => {
           const label = donut ? donut.label : emptyLabel
           const arc = !donut || donut.fraction === null ? C : C * donut.fraction
 
@@ -175,7 +154,6 @@ export function UsageDonut({ model, provider: snapshotProvider }: { disabled?: b
                 aria-label={`${t.composer.usageLimits}: ${label}`}
                 className={cn(
                   'shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
-                  index !== primary && 'max-[480px]:hidden',
                   isCurrent
                     ? 'size-(--composer-control-size) ring-1 ring-(--ui-text-tertiary)/40'
                     : 'size-[calc(var(--composer-control-size)-4px)] opacity-80'
