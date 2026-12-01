@@ -115,6 +115,28 @@ describe('useDrawerSwipe', () => {
     stop()
   })
 
+  it('opens on a fast rightward flick even when no move cleared the intent threshold', () => {
+    const { seen, stop } = capture()
+    renderHook(() => useDrawerSwipe())
+
+    drag([[180, 420], [186, 421], [260, 429]])
+
+    expect(detailOf(seen)).toEqual({ id: 'sessions', mode: 'open' })
+    expect(progress()).toBeNull()
+    stop()
+  })
+
+  it('ignores a leftward drag while closed, even if it reverses before release', () => {
+    const { seen, stop } = capture()
+    renderHook(() => useDrawerSwipe())
+
+    drag([[180, 420], [155, 422], [265, 424]])
+
+    expect(seen).not.toHaveBeenCalled()
+    expect(progress()).toBeNull()
+    stop()
+  })
+
   it('tracks the thumb and settles open past the commit distance', () => {
     const { seen, stop } = capture()
     renderHook(() => useDrawerSwipe())

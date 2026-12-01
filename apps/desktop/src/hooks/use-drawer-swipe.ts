@@ -67,6 +67,8 @@ const setProgress = publishDrawerDrag
 const releaseProgress = releaseDrawerDrag
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
+const hasHorizontalIntent = (dx: number, dy: number) =>
+  Math.abs(dx) >= INTENT_PX && Math.abs(dx) >= Math.abs(dy) * AXIS_RATIO
 
 /**
  * Phone drawer gestures for the narrow layout.
@@ -173,13 +175,17 @@ export function useDrawerSwipe(): void {
       lastDx = dx
 
       if (!dragging) {
-        if (Math.abs(dx) < INTENT_PX || Math.abs(dx) < Math.abs(dy) * AXIS_RATIO) {
+        if (!hasHorizontalIntent(dx, dy)) {
+          return
+        }
+        if (mode === 'open' ? dx < 0 : dx > 0) {
+          tracking = false
           return
         }
 
         dragging = true
 
-        if (mode === 'open' && dx > 0) {
+        if (mode === 'open') {
           // Mount the panel now so it can be carried by the thumb; on this
           // frame the progress below puts it just off the edge.
           dispatchReveal('open')
@@ -230,12 +236,6 @@ export function useDrawerSwipe(): void {
         return
       }
 
-      if (!dragging) {
-        tracking = false
-
-        return
-      }
-
       const touch = event.changedTouches[0]
 
       if (!touch) {
@@ -246,7 +246,22 @@ export function useDrawerSwipe(): void {
         return
       }
 
-      finish(touch.clientX - startX)
+      const dx = touch.clientX - startX
+      if (dragging) {
+        finish(dx)
+        return
+      }
+
+      // A quick flick can cross the commit distance only in the final sample.
+      // Use that sample without claiming a short tap or a vertical scroll.
+      tracking = false
+      if (hasHorizontalIntent(dx, touch.clientY - startY)) {
+        if (mode === 'open' && dx >= OPEN_PX) {
+          dispatchReveal('open')
+        } else if (mode === 'close' && dx <= -CLOSE_PX) {
+          settleClosed()
+        }
+      }
     }
 
     // The browser took the touch (a vertical scroll, a system gesture). Settle by how far the thumb
