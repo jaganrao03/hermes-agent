@@ -885,6 +885,73 @@
   }
 }
 
+/* Overlay navigation (Settings, Command center, ...) on a touch screen. The rows are a 28px desktop rhythm
+   and the group chevrons 24px; on a finger that is a mis-tap per row. Rows grow in place (min-height beats
+   the fixed h-7), and the chevron grows with them so it still reads as part of its row. */
+@media (hover: none), (pointer: coarse) {
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-nav-row'] {
+    min-height: 2.75rem;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-nav-toggle'] {
+    width: 2.75rem;
+    height: 2.75rem;
+    right: 0;
+  }
+}
+
+/* Overlay content (Settings, Command center, ...) on a touch screen. The shared Button's `sm` (24px) and `xs`
+   (16px) sizes and the 35px text inputs are desktop rhythm; on a finger the Apply/Reset/Edit actions are a
+   mis-tap. Raise only the compact action buttons and the text inputs inside the overlay pane to the 44px
+   minimum. Icon-only and `inline`/`micro` text actions sit inside prose or rows that already carry their own
+   hit area, so they keep their size, and the composer and transcript are outside this scope. */
+@media (hover: none), (pointer: coarse) {
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-main'] button[data-slot='button']:is([data-size='sm'], [data-size='xs']) {
+    min-height: 2.75rem;
+  }
+
+  /* Breadcrumb ancestors are 16px text links in a 16px row. Give them a real 44px box, then cancel the extra
+     height with equal negative block margins so the header does not grow on a phone. */
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-breadcrumb'] button[data-slot='button'] {
+    margin-block: -0.875rem;
+    margin-inline: -0.25rem;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-main'] input[data-slot='input'],
+  html[data-hermes-desktop-host='browser'] [data-slot='overlay-main'] .desktop-input-chrome:is(input, select) {
+    min-height: 2.75rem;
+  }
+}
+
+/* The status bar on a phone. Each item truncates its label so a desktop-width bar never overflows, but a
+   phone cannot hold the whole bar: every label was crushed to a letter ("h", "back") and nothing could be
+   read. Keep each item whole and let the bar pan sideways instead. The scrollbar stays hidden, as the
+   desktop bar's clip rule intends (a bar-wide scrollbar across the window bottom was the original bug). */
+@media (max-width: 640px) {
+  html[data-hermes-desktop-host='browser'] [data-slot='statusbar'] {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='statusbar']::-webkit-scrollbar {
+    display: none;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='statusbar'] > div {
+    flex-shrink: 0;
+    overflow-x: visible;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='statusbar'] :is(button, a, [role='button']) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
+
 /* Queued messages on a phone. The row's own actions only fade in on hover, and a touch screen has none:
    they sat invisible but still tappable. Show them, and size the whole-queue header verbs (Steer, Send
    now) as real finger targets. Row icons stay at 2rem so a row keeps room for its text. */

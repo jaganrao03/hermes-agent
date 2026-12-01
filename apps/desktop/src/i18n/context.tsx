@@ -4,7 +4,8 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { getHermesConfigRecord, type HermesConfigRecord, retainConfigReadOrigin, saveHermesConfig } from '@/hermes'
 
-import { TRANSLATIONS } from './catalog'
+import { isBundledLocale, isBundleLoaded, loadBundle } from './bundled'
+import { en } from './en'
 import {
   DEFAULT_LOCALE,
   isRtlLocale,
@@ -77,6 +78,18 @@ export interface I18nContextValue {
   t: Translations
 }
 
+/** Have a bundled language's chunk in memory before the UI switches to it, so
+ *  the switch paints the new language instead of flashing English. A failed
+ *  fetch is swallowed: `resolveTranslations` falls back to English and retries
+ *  on the next resolve. Registered (pack-only) languages need nothing. */
+async function ensureLocaleReady(locale: Locale): Promise<void> {
+  if (!isBundledLocale(locale) || isBundleLoaded(locale)) {
+    return
+  }
+
+  await loadBundle(locale).catch(() => {})
+}
+
 const I18nContext = createContext<I18nContextValue>({
   configLoadError: null,
   isLoadingConfig: false,
@@ -84,7 +97,7 @@ const I18nContext = createContext<I18nContextValue>({
   locale: DEFAULT_LOCALE,
   saveError: null,
   setLocale: async () => {},
-  t: TRANSLATIONS[DEFAULT_LOCALE]
+  t: en
 })
 
 export interface I18nProviderProps {
@@ -188,7 +201,13 @@ export function I18nProvider({
 
           // A saved choice needs no machine probe and always takes precedence.
           if (isSupportedLocaleValue(saved)) {
-            setLocaleState(normalizeLocale(saved))
+            const savedLocale = normalizeLocale(saved)
+
+            await ensureLocaleReady(savedLocale)
+
+            if (!cancelled && !userLocaleRef.current) {
+              setLocaleState(savedLocale)
+            }
 
             return
           }
@@ -199,7 +218,13 @@ export function I18nProvider({
           const machineProfile = await window.hermesDesktop?.getMachineProfile?.().catch(() => null)
 
           if (!cancelled && !userLocaleRef.current) {
-            setLocaleState(resolveInitialLocale(requestedRef.current, machineProfile?.locale))
+            const inferred = resolveInitialLocale(requestedRef.current, machineProfile?.locale)
+
+            await ensureLocaleReady(inferred)
+
+            if (!cancelled && !userLocaleRef.current) {
+              setLocaleState(inferred)
+            }
           }
         })
         .catch(error => {
@@ -243,6 +268,13 @@ export function I18nProvider({
 
       userLocaleRef.current = true
       setSaveError(null)
+
+      // Synchronous when the bundle is already in memory (English, or a
+      // language used earlier this session) — only a first pick awaits.
+      if (!isBundleLoaded(next)) {
+        await ensureLocaleReady(next)
+      }
+
       setLocaleState(next)
       requestedRef.current = next
       $requestedLocale.set(next)

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { I18nProvider, TRANSLATIONS } from '@/i18n'
+import { I18nProvider } from '@/i18n'
+import { TRANSLATIONS } from '@/i18n/catalog'
 
 import { ConfigField } from './config-field'
 import { fieldCopyForSchemaKey } from './field-copy'

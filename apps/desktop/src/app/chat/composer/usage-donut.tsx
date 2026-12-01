@@ -156,10 +156,15 @@ export function UsageDonut({ model, provider: snapshotProvider }: { disabled?: b
 
   const items = empty ? [{ donut: null as DonutView | null, isCurrent: true, slug: provider }] : rings
 
+  // Every ring opens the same panel (it lists all providers), so on a phone only ONE ring is worth the
+  // width: five touch-sized rings (~40px each) do not fit a 360px composer row, and `justify-end` then
+  // pushes the first of them off the left edge underneath its neighbour, where it can't be tapped.
+  const primary = Math.max(0, items.findIndex(item => item.isCurrent))
+
   return (
     <>
       <div className="flex shrink-0 items-center gap-0.5" data-testid="usage-donut-group" ref={anchor}>
-        {items.map(({ donut, isCurrent, slug }) => {
+        {items.map(({ donut, isCurrent, slug }, index) => {
           const label = donut ? donut.label : emptyLabel
           const arc = !donut || donut.fraction === null ? C : C * donut.fraction
 
@@ -170,6 +175,7 @@ export function UsageDonut({ model, provider: snapshotProvider }: { disabled?: b
                 aria-label={`${t.composer.usageLimits}: ${label}`}
                 className={cn(
                   'shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
+                  index !== primary && 'max-[480px]:hidden',
                   isCurrent
                     ? 'size-(--composer-control-size) ring-1 ring-(--ui-text-tertiary)/40'
                     : 'size-[calc(var(--composer-control-size)-4px)] opacity-80'

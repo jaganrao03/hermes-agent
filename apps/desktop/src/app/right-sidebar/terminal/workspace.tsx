@@ -1,12 +1,19 @@
 import { useStore } from '@nanostores/react'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 
 import { $backgroundStatusBySession } from '@/store/composer-status'
 
 import { seedAgentTerminalCommand, syncAgentTerminalSnapshot } from './agent-terminal-stream'
 import { setActiveTerminalId } from './buffer'
-import { AgentTerminalInstance, TerminalInstance } from './instance'
 import { $activeTerminalId, $terminals, ensureAgentTerminal } from './terminals'
+
+// xterm + its WebGL/serialize/unicode addons are ~480 KB of the entry chunk, and
+// a terminal only exists once the pane is opened (or an agent process starts).
+// Load them on first use instead of on every cold start; an instance that is
+// already mounted never suspends again.
+const loadInstance = () => import('./instance')
+const TerminalInstance = lazy(() => loadInstance().then(m => ({ default: m.TerminalInstance })))
+const AgentTerminalInstance = lazy(() => loadInstance().then(m => ({ default: m.AgentTerminalInstance })))
 
 interface TerminalWorkspaceProps {
   onAddSelectionToChat: (text: string, label?: string) => void
@@ -45,7 +52,7 @@ export function TerminalWorkspace({ onAddSelectionToChat }: TerminalWorkspacePro
   }, [background])
 
   return (
-    <>
+    <Suspense fallback={null}>
       {terminals.map(term =>
         term.kind === 'agent' ? (
           <AgentTerminalInstance active={term.id === activeId} id={term.id} key={term.id} procId={term.procId!} />
@@ -61,6 +68,6 @@ export function TerminalWorkspace({ onAddSelectionToChat }: TerminalWorkspacePro
           />
         )
       )}
-    </>
+    </Suspense>
   )
 }

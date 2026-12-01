@@ -179,7 +179,19 @@ export async function browserFetch(
   }
 }
 
-export async function browserApi<T>(bootstrap: BrowserBootstrap, request: HermesApiRequest): Promise<T> {
+/** Identical GETs issued while one is already in flight share it. Boot fires the same reads from many
+ *  stores at once (config x9, profiles x6, status x5 on a cold phone load), and each extra round trip
+ *  costs a full RTT on a slow link. Only the in-flight window is shared, never a finished response, and
+ *  any non-GET drops the table so a read issued after a write can never join a read that began before it.
+ *  The text is shared; every caller parses its own copy, so nobody can mutate a neighbour's object. */
+const inflightGets = new Map<string, Promise<string>>()
+
+/** Reads whose callers own their freshness. The served-profile set must let a pick re-read the list rather
+ *  than join a read that began before a new profile existed (see browser-desktop-bridge), and it already
+ *  shares concurrent reads itself with the right invalidation. Joining them here would defeat that. */
+const UNSHARED_READS = /^\/api\/(?:profiles|status)(?:[/?]|$)/
+
+async function browserApiText(bootstrap: BrowserBootstrap, request: HermesApiRequest): Promise<string> {
   const headers = new Headers()
   let body: BodyInit | undefined
 
@@ -210,11 +222,41 @@ export async function browserApi<T>(bootstrap: BrowserBootstrap, request: Hermes
     throw new Error(`${response.status}: ${text || response.statusText}`)
   }
 
-  if (!text) {return null as T}
-
-  if (/^\s*<(?:!doctype|html)/i.test(text)) {
+  if (text && /^\s*<(?:!doctype|html)/i.test(text)) {
     throw new Error(`Hermes API returned HTML for ${request.path}`)
   }
+
+  return text
+}
+
+export async function browserApi<T>(bootstrap: BrowserBootstrap, request: HermesApiRequest): Promise<T> {
+  const isGet = (request.method ?? 'GET').toUpperCase() === 'GET' && request.body === undefined && !request.upload
+  let text: string
+
+  if (isGet && UNSHARED_READS.test(request.path)) {
+    text = await browserApiText(bootstrap, request)
+  } else if (isGet) {
+    const key = [bootstrap.basePath ?? '', bootstrap.token ?? '', request.connectionId ?? '', request.profile ?? '', request.path].join('\u0000')
+    let shared = inflightGets.get(key)
+
+    if (!shared) {
+      shared = browserApiText(bootstrap, request)
+      inflightGets.set(key, shared)
+
+      const release = () => {
+        if (inflightGets.get(key) === shared) {inflightGets.delete(key)}
+      }
+
+      shared.then(release, release)
+    }
+
+    text = await shared
+  } else {
+    inflightGets.clear()
+    text = await browserApiText(bootstrap, request)
+  }
+
+  if (!text) {return null as T}
 
   return JSON.parse(text) as T
 }

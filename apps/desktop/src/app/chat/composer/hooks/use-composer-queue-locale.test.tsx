@@ -1,7 +1,7 @@
 import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { TRANSLATIONS } from '@/i18n'
+import { TRANSLATIONS } from '@/i18n/catalog'
 import { $queuedPromptsBySession } from '@/store/composer-queue'
 import { $notifications, clearNotifications } from '@/store/notifications'
 

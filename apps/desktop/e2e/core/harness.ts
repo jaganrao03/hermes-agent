@@ -603,21 +603,23 @@ export async function waitForInteractive(app: ElectronApplication, page: Page, t
 }
 
 /**
- * Enter submits (and steers a live turn); Control+Enter queues a follow-up
- * behind it. While the gateway is reconnecting the composer keeps the draft
- * and ignores Enter (by design), so the press is repeated until the draft is
- * accepted — but only while the draft is still in the composer AND no
- * prompt.submit carrying it went out on any socket, so a retry can never
- * double-submit.
+ * Submits the draft with the composer's real shortcut. Plain Enter inserts a line break
+ * (`composerEnterIntent`); the platform modifier+Enter submits while idle and queues typed
+ * text while busy, so `'Enter'` here means that shortcut and a bare Enter is never sent (it
+ * would only grow the draft). While the gateway is reconnecting the composer keeps the draft
+ * and ignores the shortcut (by design), so the press is repeated until the draft is
+ * accepted — but only while the draft is still in the composer AND no prompt.submit carrying
+ * it went out on any socket, so a retry can never double-submit.
  */
 export async function send(
   page: Page,
   text: string,
-  key: 'Control+Enter' | 'Enter' = 'Enter',
+  _key: 'Control+Enter' | 'Enter' = 'Enter', // both name the one submit shortcut; kept so call sites read as intent
   ws?: WsRecorder
 ): Promise<void> {
   const box = composer(page)
   const probe = text.slice(0, 12)
+  const shortcut = 'Control+Enter'
   await box.click()
   await box.fill(text)
   await expect(box).toContainText(probe)
@@ -633,7 +635,7 @@ export async function send(
         }
 
         if (!submitted()) {
-          await box.press(key)
+          await box.press(shortcut)
         }
 
         return 'pending'

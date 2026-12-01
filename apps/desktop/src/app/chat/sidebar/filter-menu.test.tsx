@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 
-import { I18nProvider, TRANSLATIONS, useI18n } from '@/i18n'
+import { I18nProvider, useI18n } from '@/i18n'
 import type { I18nContextValue } from '@/i18n'
+import { TRANSLATIONS } from '@/i18n/catalog'
 import { $interfaceMode } from '@/store/interface-mode'
 import {
   $sidebarListGroupIds,

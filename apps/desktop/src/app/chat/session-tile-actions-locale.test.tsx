@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { I18nProvider, TRANSLATIONS, useI18n } from '@/i18n'
+import { I18nProvider, useI18n } from '@/i18n'
+import { TRANSLATIONS } from '@/i18n/catalog'
 
 import { MAIN_COMPOSER_SCOPE } from './composer/scope'
 

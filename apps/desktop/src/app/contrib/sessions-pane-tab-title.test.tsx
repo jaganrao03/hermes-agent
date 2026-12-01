@@ -1,3 +1,5 @@
+import '@/i18n/catalog' // test-only: load every bundled language (the app loads them on demand)
+
 /**
  * The Sessions sidebar pane registers at module import, before `I18nProvider`
  * has fetched `display.language`, so its string `title` is whatever English

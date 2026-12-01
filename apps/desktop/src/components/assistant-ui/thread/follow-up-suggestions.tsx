@@ -77,6 +77,24 @@ const PENDING_POLL_ATTEMPTS = 225
 /** Backoff between generation attempts; nothing is ever surfaced about them. */
 const RETRY_DELAYS = [2_000, 6_000, 15_000]
 
+/** The routes belong to the user-installed `next-prompt` plugin. Without it the gateway answers 404
+ *  for every call, and polling 25 times per candidate id plus three generation retries per reply is
+ *  pure gateway traffic. A 404 means "not installed": stop at once and stay quiet for a while (a
+ *  plugin installed later only mounts its routes after a gateway restart, so a short memory is safe). */
+const PLUGIN_ABSENT_MS = 5 * 60_000
+let pluginAbsentAt = 0
+
+const isPluginAbsent = (error: unknown): boolean =>
+  // `404: …` from both transports; Electron IPC prefixes a rejection with `…: Error: `.
+  /(?:^|Error:\s)(?:HTTP )?404\b/.test(error instanceof Error ? error.message : String(error))
+
+const pluginKnownAbsent = (): boolean => Date.now() - pluginAbsentAt < PLUGIN_ABSENT_MS
+
+/** Test seam: forget that the plugin was missing. */
+export const resetFollowUpPluginAbsence = (): void => {
+  pluginAbsentAt = 0
+}
+
 interface FollowUpSuggestionsProps {
   sessionId: string
   fallbackSessionId?: string
@@ -185,7 +203,7 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
     }
 
     /** One pass over the candidate session ids. */
-    const readCached = async (): Promise<'settled' | 'pending' | 'miss'> => {
+    const readCached = async (): Promise<'absent' | 'settled' | 'pending' | 'miss'> => {
       let pending = false
 
       for (const candidateSessionId of sessionIds) {
@@ -197,7 +215,13 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
 
           if (settle(result)) {return 'settled'}
           pending ||= result.status === 'pending' && fresh(result.timestamp)
-        } catch {
+        } catch (error) {
+          if (isPluginAbsent(error)) {
+            pluginAbsentAt = Date.now()
+
+            return 'absent'
+          }
+
           // A failing id must not hide a working one, and never reaches the UI.
         }
       }
@@ -212,7 +236,7 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
       while (current) {
         const status = await readCached()
 
-        if (!current || status === 'settled') {return true}
+        if (!current || status === 'settled' || status === 'absent') {return true}
 
         if (status === 'pending') {
           misses = 0
@@ -232,7 +256,11 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
 
     const run = async (): Promise<void> => {
       // 1. Wait for a hook write, including an in-flight generation lease.
-      if (await pollCached()) {return}
+      if (await pollCached()) {
+        if (pluginKnownAbsent()) {setLoading(false)}
+
+        return
+      }
 
       // 2. Nothing stored: ask for suggestions for this transcript (an opened
       //    historical session, or a profile whose hook never ran).
@@ -254,8 +282,13 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
           if (settle(result)) {return}
 
           if (result.status === 'pending' && fresh(result.timestamp) && await pollCached()) {return}
-        } catch {
+        } catch (error) {
           // Silent: the chips simply do not appear.
+          if (isPluginAbsent(error)) {
+            pluginAbsentAt = Date.now()
+
+            break
+          }
         }
 
         if (!current) {return}
@@ -270,10 +303,13 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
     }
 
     setSuggestions([])
-    setLoading(true)
 
-    if (sessionIds.length > 0) {void run()}
-    else {setLoading(false)}
+    if (sessionIds.length === 0 || pluginKnownAbsent()) {
+      setLoading(false)
+    } else {
+      setLoading(true)
+      void run()
+    }
 
     return () => {
       current = false

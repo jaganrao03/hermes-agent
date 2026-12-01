@@ -2,7 +2,8 @@ import { act, cleanup } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { I18nProvider, type Locale, TRANSLATIONS, useI18n } from '@/i18n'
+import { I18nProvider, type Locale, useI18n } from '@/i18n'
+import { TRANSLATIONS } from '@/i18n/catalog'
 import { $composerAttachments } from '@/store/composer'
 import { $notifications, clearNotifications } from '@/store/notifications'
 

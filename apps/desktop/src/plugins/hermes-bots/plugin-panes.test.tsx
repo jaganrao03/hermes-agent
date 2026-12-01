@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The app provider the plugin's tab label renders under; a plugin test may reach it.
 // eslint-disable-next-line no-restricted-imports
-import { I18nProvider } from '@/i18n'
+import { I18nProvider, loadBundle } from '@/i18n'
 
 import type * as DataModule from './data'
 import type * as RoutingModule from './routing'
@@ -169,8 +169,11 @@ afterEach(() => {
 })
 
 describe('the Bots pane dock', () => {
-  it('renders its tab label from the live locale, not the register-time string', () => {
+  it('renders its tab label from the live locale, not the register-time string', async () => {
     paneStores()
+
+    // A bundled language's strings load on first use; `renderToStaticMarkup` cannot wait for them.
+    await loadBundle('ru')
 
     const harness = recordingContext()
 

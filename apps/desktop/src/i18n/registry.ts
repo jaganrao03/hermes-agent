@@ -1,6 +1,6 @@
 /**
- * App-locale registry — the runtime half of the desktop catalog. `TRANSLATIONS`
- * is what ships in the binary; this registry layers languages that arrive
+ * App-locale registry — the runtime half of the desktop catalog. The bundled
+ * catalogs (`./bundled`: English eager, the rest lazy chunks) are what ships; this registry layers languages that arrive
  * later: a plugin's `host.i18n.registerAppLocale` / `ctx.i18n.registerAppLocale`
  * (source `plugin:<id>`), and the backend's `.desktop.yaml` language packs
  * delivered over `i18n.catalog` (source `backend`). Every registration is
@@ -24,7 +24,8 @@ import {
 } from '@hermes/shared/i18n'
 import { atom } from 'nanostores'
 
-import { isBundledLocale, TRANSLATIONS } from './catalog'
+import { isBundledLocale, loadBundle, loadedBundle, onBundleLoaded } from './bundled'
+import { en } from './en'
 import type { Locale, Translations } from './types'
 
 /** Who registered a language: the backend's pack layer, a plugin, or app code. */
@@ -69,13 +70,30 @@ const bump = () => {
   $appLocaleVersion.set($appLocaleVersion.get() + 1)
 }
 
+// A lazily-fetched bundle changes what `resolveTranslations(id)` returns.
+onBundleLoaded(bump)
+
 /** Lowercase, `_` → `-`, trimmed — the same identity the backend uses. */
 export function normalizeLocaleId(id: string): string {
   return id.trim().toLowerCase().replace(/_/g, '-')
 }
 
+/** A bundled language whose chunk has not landed yet resolves to English and
+ *  kicks the load off; `onBundleLoaded` re-resolves everything when it lands. */
 function baseCatalog(id: Locale): Translations {
-  return isBundledLocale(id) ? TRANSLATIONS[id] : TRANSLATIONS.en
+  if (!isBundledLocale(id)) {
+    return en
+  }
+
+  const bundle = loadedBundle(id)
+
+  if (bundle) {
+    return bundle
+  }
+
+  loadBundle(id).catch(() => {})
+
+  return en
 }
 
 function toTree(translations: AppLocaleRegistration['translations'], base: Translations): Record<string, unknown> {

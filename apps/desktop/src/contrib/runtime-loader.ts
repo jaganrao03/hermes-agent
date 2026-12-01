@@ -571,6 +571,11 @@ export async function loadRuntimePlugin(
 
 const DISK_POLL_MS = 5_000
 
+// The poll is the fallback for shells that cannot fs-watch (older Electron, and the browser app, which
+// never can). On an idle tab nothing changes, so each quiet pass doubles the wait up to this ceiling;
+// returning to the tab starts again from DISK_POLL_MS. Installs re-scan explicitly (discoverRuntimePlugins).
+const DISK_POLL_MAX_MS = 60_000
+
 interface DiskRoot {
   dir: string
   /** Path segments below each scanned folder to the entry file. */
@@ -1128,20 +1133,51 @@ export function watchRuntimePlugins(): void {
       return
     }
 
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') {
+    let delay = DISK_POLL_MS
+    let timer = 0
+    let retired = false
+
+    const retire = () => {
+      retired = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+
+    const schedule = (ms: number) => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(tick, ms)
+    }
+
+    function tick() {
+      if (retired) {
         return
       }
 
-      void scanDiskPlugins()
+      if (document.visibilityState === 'visible') {
+        void scanDiskPlugins()
 
-      // A root may have appeared since — upgrade to the watches and retire
-      // this poll once every root is covered.
-      void startDirWatches().then(upgraded => {
-        if (upgraded) {
-          window.clearInterval(timer)
-        }
-      })
-    }, DISK_POLL_MS)
+        // A root may have appeared since — upgrade to the watches and retire
+        // this poll once every root is covered.
+        void startDirWatches().then(upgraded => {
+          if (upgraded) {
+            retire()
+          }
+        })
+
+        delay = Math.min(delay * 2, DISK_POLL_MAX_MS)
+      }
+
+      schedule(delay)
+    }
+
+    function wake() {
+      if (!retired && document.visibilityState === 'visible') {
+        delay = DISK_POLL_MS
+        schedule(0)
+      }
+    }
+
+    document.addEventListener('visibilitychange', wake)
+    schedule(DISK_POLL_MS)
   })
 }

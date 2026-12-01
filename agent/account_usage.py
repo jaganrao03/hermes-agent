@@ -72,6 +72,20 @@ class AccountUsageSnapshot:
         return bool(self.windows or self.details) and not self.unavailable_reason
 
 
+def resolve_account_usage_api_key(
+    provider: str, *, base_url: str | None = None, api_key: str | None = None,
+) -> str:
+    """Resolve a usage hook's credential through the same runtime route as inference.
+
+    Public for provider plugins: explicit credentials retain precedence over config/env.
+    """
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    runtime = resolve_runtime_provider(
+        requested=provider, explicit_base_url=base_url, explicit_api_key=api_key)
+    return str(runtime.get("api_key", "") or "").strip()
+
+
 def _snapshot(provider: str, source: str, windows: list, details: list, **kw: Any) -> AccountUsageSnapshot:
     return AccountUsageSnapshot(provider=provider, source=source, fetched_at=_utc_now(), windows=tuple(windows), details=tuple(details), **kw)
 

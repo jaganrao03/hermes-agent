@@ -126,9 +126,22 @@ import { $viewport, type ViewportRect } from './viewport'
 
 /** Pane, status bar and titlebar slots; see `./areas` for the mount rules. */
 export * from './areas'
-/** The plugin authoring contract (`HermesPlugin`, `PluginContext`, `ctx.*` door types). */
-export type * from './plugin-contract'
-export type { PluginProfileRequestOptions, PluginProfileRoute } from './profile-request'
+/** THE whole Capabilities surface (Skills / Tools / MCP tabs, installed
+ *  lists, full-skill detail pane, embedded hub picker with one-click
+ *  installs). For plugin dialogs pass `embedded` (tab state stays local —
+ *  never touches the page router) and `fixedProfile` to pin every tab to one
+ *  bot's backend; the internal profile selector hides itself. Add
+ *  `fixedConnection` (registry connection id) to pin a bot living on another
+ *  registered gateway — probe `CapabilitiesView.supportsFixedConnection` first;
+ *  builds without it would route the pin to the ACTIVE gateway. Bot Mode's
+ *  Advanced section is the reference consumer. */
+export { CapabilitiesView } from './lazy-capabilities'
+/** THE Connectors tab core Capabilities renders — managed apps, the user's
+ *  own MCP servers, plugin servers and the catalog, with per-server enable,
+ *  sign-in and live probes. Renders anywhere under the app router (a plugin
+ *  dialog); pass a live `gateway` (see `host.getGateway()`) and the `profile`
+ *  to scope it to one bot. */
+export { ConnectorsTab } from './lazy-capabilities'
 
 // -- state: readonly views over the app's live atoms -------------------------
 
@@ -1538,27 +1551,14 @@ export const host = {
 
 // -- react bridge -------------------------------------------------------------
 
-export type { DesktopSettingKey, DesktopSettingValues } from './settings'
+/** The plugin authoring contract (`HermesPlugin`, `PluginContext`, `ctx.*` door types). */
+export type * from './plugin-contract'
 
 // -- ui: the design language --------------------------------------------------
 
+export type { PluginProfileRequestOptions, PluginProfileRoute } from './profile-request'
+export type { DesktopSettingKey, DesktopSettingValues } from './settings'
 export type { ViewportRect } from './viewport'
-/** THE whole Capabilities surface (Skills / Tools / MCP tabs, installed
- *  lists, full-skill detail pane, embedded hub picker with one-click
- *  installs). For plugin dialogs pass `embedded` (tab state stays local —
- *  never touches the page router) and `fixedProfile` to pin every tab to one
- *  bot's backend; the internal profile selector hides itself. Add
- *  `fixedConnection` (registry connection id) to pin a bot living on another
- *  registered gateway — probe `CapabilitiesView.supportsFixedConnection` first;
- *  builds without it would route the pin to the ACTIVE gateway. Bot Mode's
- *  Advanced section is the reference consumer. */
-export { CapabilitiesView } from '@/app/capabilities'
-/** THE Connectors tab core Capabilities renders — managed apps, the user's
- *  own MCP servers, plugin servers and the catalog, with per-server enable,
- *  sign-in and live probes. Renders anywhere under the app router (a plugin
- *  dialog); pass a live `gateway` (see `host.getGateway()`) and the `profile`
- *  to scope it to one bot. */
-export { ConnectorsTab } from '@/app/capabilities/connectors/connectors-tab'
 // Every contribution surface, plugin-reachable: register keybinds, palette
 // commands, routes, themes, panes, composer extensions, and bar items with
 // the same area ids + payload types core uses.

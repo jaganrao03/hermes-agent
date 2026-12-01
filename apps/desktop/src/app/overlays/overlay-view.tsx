@@ -1,7 +1,8 @@
 import { type CSSProperties, type ReactNode, useEffect } from 'react'
 
-import { TITLEBAR_HEIGHT } from '@/app/shell/titlebar'
+import { TITLEBAR_HEIGHT, TOUCH_TITLEBAR_HEIGHT } from '@/app/shell/titlebar'
 import { TitlebarIcon } from '@/app/shell/titlebar-icon'
+import { useTouchTitlebar } from '@/app/shell/use-touch-titlebar'
 import { Button } from '@/components/ui/button'
 import { translateNow } from '@/i18n'
 import { ESCAPE_PRIORITY, isTopEscapeLayer, pushEscapeLayer } from '@/lib/escape-layers'
@@ -42,6 +43,12 @@ export function OverlayView({
   rootClassName,
   titlebarActions
 }: OverlayViewProps) {
+  // The shell sizes its own titlebar controls to a finger on touch hosts (wiring.tsx), but this card
+  // re-pins its own clearance and is mounted outside that scope, so it read the 24px desktop default:
+  // a 24px close button and search pill on a phone. Size the band and its controls here, once.
+  const touchTitlebar = useTouchTitlebar()
+  const titlebarHeight = touchTitlebar ? TOUCH_TITLEBAR_HEIGHT : TITLEBAR_HEIGHT
+
   const closeOverlay = () => {
     triggerHaptic('close')
     onClose()
@@ -100,7 +107,17 @@ export function OverlayView({
       // below its in-flow title bar), and CSS vars inherit through the DOM —
       // so a fixed overlay mounted inside a zone would read 0 and bleed to
       // the edges. Re-pin the real height at the overlay root.
-      style={{ '--titlebar-height': `${TITLEBAR_HEIGHT}px` } as CSSProperties}
+      style={
+        {
+          '--titlebar-height': `${titlebarHeight}px`,
+          ...(touchTitlebar
+            ? {
+                '--titlebar-control-size': `${TOUCH_TITLEBAR_HEIGHT}px`,
+                '--titlebar-control-height': `${TOUCH_TITLEBAR_HEIGHT}px`
+              }
+            : {})
+        } as CSSProperties
+      }
     >
       <div className="relative h-full min-h-0">
         <div

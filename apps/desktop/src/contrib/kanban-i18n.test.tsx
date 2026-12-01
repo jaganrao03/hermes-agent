@@ -1,3 +1,5 @@
+import '@/i18n/catalog' // test-only: load every bundled language (the app loads them on demand)
+
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 

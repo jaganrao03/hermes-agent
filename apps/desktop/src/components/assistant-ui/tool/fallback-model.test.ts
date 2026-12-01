@@ -1,3 +1,5 @@
+import '@/i18n/catalog' // test-only: load every bundled language (the app loads them on demand)
+
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setRuntimeI18nLocale } from '@/i18n'

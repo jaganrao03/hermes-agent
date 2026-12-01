@@ -103,6 +103,7 @@ export function OverlayMain({ children, className }: OverlayMainProps) {
         PAGE_MAX_W,
         className
       )}
+      data-slot="overlay-main"
     >
       {children}
     </main>
@@ -141,6 +142,7 @@ export const OverlayNavItem = memo(function OverlayNavItem({
       )}
       // Names the row by its own id, so a tour can address one link
       // (`[data-tour="nav-models"]`) instead of guessing at nth-child.
+      data-slot="overlay-nav-row"
       data-tour={id ? `nav-${id}` : undefined}
       onClick={onClick}
       type="button"
@@ -255,6 +257,7 @@ export function OverlayNav({ footer, groups }: { footer?: ReactNode; groups: Ove
                     aria-expanded={expanded}
                     aria-label={`${expanded ? t.common.collapse : t.common.expand}: ${group.label}`}
                     className="absolute right-0.5 top-1/2 -translate-y-1/2"
+                    data-slot="overlay-nav-toggle"
                     data-tour={`nav-toggle-${group.id}`}
                     onClick={() => setDisclosures(previous => ({ ...previous, [group.id]: !expanded }))}
                     size="icon-xs"

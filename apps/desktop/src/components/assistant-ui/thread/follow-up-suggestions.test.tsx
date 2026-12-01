@@ -5,7 +5,7 @@ import { pluginRest } from '@/api/plugins'
 import { requestComposerGetDraft, requestComposerInsert, requestComposerSubmit } from '@/app/chat/composer/focus'
 import { canAutoContinue, resetAutoContinueChains, setAutoContinue } from '@/store/auto-continue'
 
-import { FollowUpSuggestions } from './follow-up-suggestions'
+import { FollowUpSuggestions, resetFollowUpPluginAbsence } from './follow-up-suggestions'
 
 vi.mock('@/api/plugins', () => ({ pluginRest: vi.fn() }))
 vi.mock('@/app/chat/composer/focus', () => ({
@@ -23,6 +23,7 @@ afterEach(() => {
 beforeEach(() => {
   localStorage.clear()
   resetAutoContinueChains()
+  resetFollowUpPluginAbsence()
   setAutoContinue(false)
   vi.mocked(pluginRest).mockReset()
   vi.mocked(requestComposerGetDraft).mockReset()
@@ -68,6 +69,47 @@ describe('FollowUpSuggestions', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(screen.queryByRole('button', { name: 'Show an example' })).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('stops at the first 404 when the next-prompt plugin is not installed, and stays quiet afterwards', async () => {
+    vi.useFakeTimers()
+    vi.mocked(pluginRest).mockRejectedValue(new Error('404: {"detail":"Not Found"}'))
+    const { rerender } = render(<FollowUpSuggestions freshAfter={1} messages={messages} sessionId="session-1" />)
+    // Far longer than the 25-poll window plus all three generation retries.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+
+    expect(screen.queryByRole('button')).toBeNull()
+    // One probe of the stored row, nothing else: no polling, no /generate retries.
+    expect(vi.mocked(pluginRest)).toHaveBeenCalledTimes(1)
+
+    const next = [...messages, { role: 'user' as const, content: 'And again' },
+      { role: 'assistant' as const, content: 'Done again.' }]
+
+    rerender(<FollowUpSuggestions freshAfter={2} messages={next} sessionId="session-1" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+
+    // The next reply does not even probe: the plugin is known to be absent.
+    expect(vi.mocked(pluginRest)).toHaveBeenCalledTimes(1)
+  })
+
+  it('recognises a 404 that Electron IPC wrapped in its own prefix', async () => {
+    vi.useFakeTimers()
+    vi.mocked(pluginRest).mockRejectedValue(
+      new Error("Error invoking remote method 'hermes:api': Error: 404: {\"detail\":\"Not Found\"}")
+    )
+    render(<FollowUpSuggestions freshAfter={1} messages={messages} sessionId="session-1" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+
+    expect(vi.mocked(pluginRest)).toHaveBeenCalledTimes(1)
+  })
+
+  it('still polls and retries on transient failures that are not a 404', async () => {
+    vi.useFakeTimers()
+    vi.mocked(pluginRest).mockRejectedValue(new Error('HTTP 503'))
+    render(<FollowUpSuggestions freshAfter={1} messages={messages} sessionId="session-1" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+
+    expect(vi.mocked(pluginRest).mock.calls.length).toBeGreaterThan(25)
   })
 
   it('renders nothing at all when the request fails', async () => {

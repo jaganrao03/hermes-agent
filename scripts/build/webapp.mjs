@@ -12,7 +12,8 @@ import { checkWebappBudget } from './check-webapp-budget.mjs'
 // Vite's build manifest (apps/desktop/vite.config.ts names it too): the files a generation emitted.
 const manifestName = 'renderer-manifest.json'
 
-/** Carry every historical asset forward. Refuse uncertainty rather than break old tabs. */
+/** Carry EVERY historical asset forward, forever. Not used by the build: it has no prune step, so the
+ *  product grows with every rebuild. The build calls keepPreviousGeneration below instead. */
 export function preserveWebappAssets(previous, next) {
   const source = join(previous, 'assets')
   const target = join(next, 'assets')
@@ -123,8 +124,11 @@ export async function buildWebapp({ source, workspace, out }) {
     })
     if (!existsSync(join(product, 'index.html'))) throw new Error('Webapp build did not produce index.html')
     // Before the receipt, whose output hash covers the kept files too.
-    const retained = preserveWebappAssets(out, product)
-    console.log(`webapp: preserved ${retained.length} existing asset(s)`)
+    // One generation back, from its manifest: tabs that booted it still find their lazy chunks, and
+    // everything older is dropped. (preserveWebappAssets copied every historical file forward and
+    // never pruned: 782 -> 913 -> 928 files across rebuilds.)
+    const retained = keepPreviousGeneration(out, product)
+    console.log(`webapp: kept ${retained.length} chunk(s) from the previous generation`)
     const violations = checkWebappBudget({ product })
     for (const violation of violations) console.error(`webapp budget: ${violation}`)
     if (violations.length) throw new Error(`Webapp build is over its size budget (${violations.length} violation(s))`)

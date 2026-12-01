@@ -125,7 +125,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 15))
 
 export function startScriptedProvider(): Promise<ScriptedProvider> {
   const scripts = new Map<string, Step[]>()
-  const promptScripts: { label: string; needle: string; steps: Step[] }[] = []
+  const promptScripts: { label: string; needle: string; steps: Step[]; beatMarker: boolean }[] = []
   const completions: RecordedCompletion[] = []
   const started = new Map<string, Gate>()
 
@@ -285,9 +285,11 @@ export function startScriptedProvider(): Promise<ScriptedProvider> {
 
       const messages: any[] = Array.isArray(body.messages) ? body.messages : []
       const { marker, prompt, step: stepIndex } = turnPosition(messages)
-      const byPrompt = marker ? undefined : promptScripts.find(entry => prompt.includes(entry.needle))
-      const key = marker ?? byPrompt?.label ?? null
-      const steps = marker ? scripts.get(marker) : byPrompt?.steps
+      // Newest first: a transcript-quoting prompt also quotes every earlier reply, so the latest script wins.
+      const beaten = [...promptScripts].reverse().find(entry => entry.beatMarker && prompt.includes(entry.needle))
+      const byPrompt = beaten ?? (marker ? undefined : promptScripts.find(entry => prompt.includes(entry.needle)))
+      const key = beaten ? beaten.label : (marker ?? byPrompt?.label ?? null)
+      const steps = beaten ? beaten.steps : marker ? scripts.get(marker) : byPrompt?.steps
       // Unscripted traffic (auxiliary calls, a marker-less prompt) gets a
       // fixed short answer; it is recorded, never matched to a scenario.
       const step: Step = steps?.[Math.min(stepIndex, steps.length - 1)] ?? { text: ['ok'] }
@@ -324,8 +326,8 @@ export function startScriptedProvider(): Promise<ScriptedProvider> {
         script: (marker, steps) => {
           scripts.set(marker, steps)
         },
-        scriptPrompt: (label, needle, steps) => {
-          promptScripts.push({ label, needle, steps })
+        scriptPrompt: (label, needle, steps, opts) => {
+          promptScripts.push({ label, needle, steps, beatMarker: opts?.beatMarker === true })
         },
         completions,
         streamStarted: (marker, step = 0) => startedGate(`${marker}#${step}`).opened,

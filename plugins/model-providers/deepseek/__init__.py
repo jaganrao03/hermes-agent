@@ -56,13 +56,13 @@ class DeepSeekProfile(ProviderProfile):
         DeepSeek is pay-as-you-go: there are no percent windows, only a wallet. The literal host is
         used (not the runtime base_url, which carries ``/v1`` and may be a proxy).
         """
+        from datetime import UTC, datetime
+
         import httpx
 
-        from agent.account_usage import _snapshot
-        from hermes_cli.runtime_provider import resolve_runtime_provider
+        from agent.account_usage import AccountUsageSnapshot, resolve_account_usage_api_key
 
-        runtime = resolve_runtime_provider(requested=self.name, explicit_base_url=base_url, explicit_api_key=api_key)
-        token = str(runtime.get("api_key", "") or "").strip()
+        token = resolve_account_usage_api_key(self.name, base_url=base_url, api_key=api_key)
         if not token:
             return None
         with httpx.Client(timeout=10.0) as client:
@@ -94,7 +94,8 @@ class DeepSeekProfile(ProviderProfile):
             details.append("Status: API access unavailable — balance exhausted")
         if not details:
             return None
-        return _snapshot("deepseek", "balance_api", [], details, title="Account balance")
+        return AccountUsageSnapshot(provider=self.name, source="balance_api", fetched_at=datetime.now(UTC),
+                                    details=tuple(details), title="Account balance")
 
 
 deepseek = DeepSeekProfile(

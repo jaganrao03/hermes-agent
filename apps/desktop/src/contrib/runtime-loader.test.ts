@@ -230,6 +230,53 @@ describe('watchRuntimePlugins dir watch (#66899)', () => {
   })
 })
 
+describe('watchRuntimePlugins poll fallback (no fs watch: the browser app, older shells)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // watchRuntimePlugins is once-per-module; a fresh module per test gives each its own poll.
+  const startPoll = async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    desktopPluginsRoot.mockResolvedValue('/local/.hermes/desktop-plugins')
+    readDir.mockResolvedValue({ entries: [] })
+    ;(window as unknown as { hermesDesktop: Record<string, unknown> }).hermesDesktop.watchDirectory = undefined
+    const loader = await import('./runtime-loader')
+
+    loader.watchRuntimePlugins()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  const visible = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('backs off while nothing changes instead of hitting the gateway every 5 s', async () => {
+    await startPoll()
+    desktopPluginsRoot.mockClear()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+    // The old fixed 5 s interval would have scanned 120 times in ten minutes.
+    expect(desktopPluginsRoot.mock.calls.length).toBeGreaterThan(5)
+    expect(desktopPluginsRoot.mock.calls.length).toBeLessThan(40)
+  })
+
+  it('does not poll while the tab is hidden and re-checks soon after it returns', async () => {
+    await startPoll()
+    visible('hidden')
+    await vi.advanceTimersByTimeAsync(5_000)
+    desktopPluginsRoot.mockClear()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(desktopPluginsRoot).not.toHaveBeenCalled()
+
+    visible('visible')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(desktopPluginsRoot).toHaveBeenCalled()
+  })
+})
+
 describe('plugin source reads (512 KiB preview-cap bug)', () => {
   const blobToDataUrl = () => {
     const createObjectURL = vi

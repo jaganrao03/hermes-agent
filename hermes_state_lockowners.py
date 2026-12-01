@@ -78,6 +78,51 @@ def parse_proc_locks(text: str, inodes: dict[tuple[int, int], str]) -> list[tupl
     return found
 
 
+def _fd_write_lock_holders(text: str, inodes: dict[tuple[int, int], str],
+                           proc_root: Path = Path("/proc")) -> list[tuple[int, str, str]]:
+    """Verify inode-only candidates through their owner's fd before accepting a device mismatch.
+
+    Btrfs stat() exposes a subvolume's anonymous device, but /proc/locks exposes the superblock
+    device. Never drop the device check globally: separate subvolumes can reuse inode numbers.
+    fdinfo supplies the lock's kernel identity; stat on that exact fd supplies its file identity.
+    """
+    candidates: dict[int, set[tuple[int, int]]] = {}
+    target_inos = {ino for _, ino in inodes}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or fields[1] == "->" or fields[3] != "WRITE":
+            continue
+        try:
+            major, minor, ino = fields[5].split(":")
+            key = (os.makedev(int(major, 16), int(minor, 16)), int(ino))
+            pid = int(fields[4])
+        except ValueError:
+            continue
+        if pid > 0 and key not in inodes and key[1] in target_inos:
+            candidates.setdefault(pid, set()).add(key)
+    held = []
+    for pid, keys in candidates.items():
+        owner = proc_root / str(pid)
+        try:
+            descriptors = list((owner / "fdinfo").iterdir())
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                info = descriptor.read_text(encoding="ascii", errors="replace")
+                locks = "\n".join(line.removeprefix("lock:").strip()
+                                  for line in info.splitlines() if line.startswith("lock:"))
+                if not parse_proc_locks(locks, dict.fromkeys(keys, "")):
+                    continue
+                st = (owner / "fd" / descriptor.name).stat()
+            except OSError:
+                continue  # exited, closed fd, or inaccessible process
+            sidecar = inodes.get((st.st_dev, st.st_ino))
+            if sidecar is not None:
+                held.extend(parse_proc_locks(locks, {key: sidecar for key in keys if key[1] == st.st_ino}))
+    return list(dict.fromkeys(held))
+
+
 def state_db_write_lock_holders(db_path) -> list[str]:
     """Operator-facing lines naming the processes that hold a write-class lock on ``db_path``.
 
@@ -102,7 +147,8 @@ def state_db_write_lock_holders(db_path) -> list[str]:
                 text = handle.read()
         except OSError:
             return []
-        held.extend(entry for entry in parse_proc_locks(text, inodes) if entry not in held)
+        entries = parse_proc_locks(text, inodes) + _fd_write_lock_holders(text, inodes)
+        held.extend(entry for entry in entries if entry not in held)
     from hermes_state_holders import describe_holder_pid
 
     lines = []
