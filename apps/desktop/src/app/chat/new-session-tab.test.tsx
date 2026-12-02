@@ -154,17 +154,19 @@ afterEach(() => {
 })
 
 describe('the registered New session "+" action (#145594)', () => {
-  it('fronts a blank main instead of creating a session', async () => {
+  it('opens a tab even when the window sits on a blank main chat', async () => {
     session.$selectedStoredSessionId.set(null)
     session.setActiveSessionId(null)
+    vi.mocked(requestGatewayForAgent).mockResolvedValue({ session_id: 'rt-1', stored_session_id: 'draft-1', info: {} })
     const plus = mountPlus()
 
     plus()
-    plus()
-    plus()
     await flush()
 
-    expect(creates()).toHaveLength(0)
+    // The click must produce a tab: fronting the blank main chat instead was a
+    // silent no-op (no tab, no focus change, no feedback) that read as broken.
+    expect(creates()).toHaveLength(1)
+    expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).toEqual(['draft-1'])
   })
 
   it('keeps a still-pending create single-flight: repeated clicks land on that one draft', async () => {
@@ -182,10 +184,12 @@ describe('the registered New session "+" action (#145594)', () => {
     expect(creates()).toHaveLength(1)
     expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).toEqual(['draft-1'])
 
-    // Settled: the draft is now a real blank tab, and "+" keeps fronting it.
+    // Settled: the next click is a fresh request and mints its own tab.
+    vi.mocked(requestGatewayForAgent).mockResolvedValueOnce({ session_id: 'rt-2', stored_session_id: 'draft-2', info: {} })
     plus()
     await flush()
-    expect(creates()).toHaveLength(1)
+    expect(creates()).toHaveLength(2)
+    expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).toEqual(['draft-1', 'draft-2'])
   })
 
   it('a failed create does not latch the "+" shut', async () => {
@@ -228,9 +232,16 @@ describe('the registered New session "+" action (#145594)', () => {
     // The old owner's draft is left intact, not re-homed.
     expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).toEqual(['old-draft', 'new-draft'])
 
-    // Same owner as the default again: the blank draft is fronted, not duplicated.
+    // Same owner as the default again: another click is another tab, never a
+    // silent front of the blank draft (#145594 retired).
+    vi.mocked(requestGatewayForAgent).mockResolvedValueOnce({
+      session_id: 'rt-new-2',
+      stored_session_id: 'new-draft-2',
+      info: {}
+    })
     plus()
     await flush()
-    expect(creates()).toHaveLength(2)
+    expect(creates()).toHaveLength(3)
+    expect(creates()[2].slice(0, 2)).toEqual([NEW.connectionId, NEW.profile])
   })
 })

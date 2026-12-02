@@ -1,8 +1,6 @@
 import type { useSessionActions } from '@/app/session/hooks/use-session-actions'
 import { $workspaceMode, $workspaceNewSessionTarget, $workspaceOwnerKey } from '@/components/pane-shell/workspace-scope'
 
-import { frontUntouchedDraftTab } from './reuse-draft-tab'
-
 type OpenNewSessionTile = ReturnType<typeof useSessionActions>['openNewSessionTile']
 
 // The draft tab only exists once session.create answers, so until then the
@@ -16,9 +14,14 @@ let pendingDraftCreate: null | Promise<void> = null
  * the workspace zone) WITHOUT polluting the session list. Created
  * `listed: false`, so each new tab's in-memory session stays out of the
  * sidebar until its first message persists a turn and a refresh surfaces it —
- * Cursor-style. Several may be open, but only one blank: an untouched draft
- * (main or a tab) of the default owner is fronted instead of minting a
- * twin, and so is a draft still being created (#145594).
+ * Cursor-style.
+ *
+ * A click ALWAYS mints a tab. It used to front an existing untouched blank
+ * draft (main or tab) instead of creating one (#145594, "only one blank"), but
+ * that made the button a silent no-op exactly when it is most likely clicked:
+ * a window sitting on a fresh blank chat produced no new tab, no focus change
+ * and no feedback at all, so "+" read as broken. A pending create is the only
+ * thing that still suppresses a second one — its tab lands on that same draft.
  *
  * Bot Mode aims the "+" at the selected bot's own profile. Anything short of
  * an exact route — a group chat's `blocked` target, an orphaned roster row —
@@ -44,7 +47,7 @@ export function openNewSessionTab(openNewSessionTile: OpenNewSessionTile): void 
     return
   }
 
-  if (pendingDraftCreate || frontUntouchedDraftTab()) {
+  if (pendingDraftCreate) {
     return
   }
 
