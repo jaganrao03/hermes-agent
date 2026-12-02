@@ -88,17 +88,26 @@ describe('composer Enter on touch layouts', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it('lets Ctrl+Enter insert a newline on a touch layout too', async () => {
-    const { editor, onSubmit } = await typeHello(true)
+  it('inserts a real line break for Ctrl+Enter on a touch layout', async () => {
+    const doc = globalThis.document
+    const execCommand = vi.fn(() => true)
 
-    let notPrevented = false
+    Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
 
-    await act(async () => {
-      notPrevented = fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' })
-    })
+    try {
+      const { editor, onSubmit } = await typeHello(true)
+      let notPrevented = false
 
-    expect(notPrevented).toBe(true)
-    expect(onSubmit).not.toHaveBeenCalled()
+      await act(async () => {
+        notPrevented = fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' })
+      })
+
+      expect(notPrevented).toBe(false)
+      expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
+      expect(onSubmit).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(doc, 'execCommand')
+    }
   })
 
   it('keeps Enter-to-send on a mouse/keyboard layout', async () => {

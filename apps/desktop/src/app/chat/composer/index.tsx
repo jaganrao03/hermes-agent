@@ -968,10 +968,15 @@ export function ChatBar({
     }
 
     // Touch layouts have no Shift key: the soft keyboard's Enter is the only
-    // newline key. On a touch layout every Enter — including Ctrl/Cmd+Enter
-    // from a hardware keyboard attached to a phone — keeps its native newline
-    // behavior; Send/Queue is the explicit action.
+    // newline key. A hardware keyboard attached to a phone can send Ctrl/Cmd/
+    // Alt+Enter too, but the browser has no native line break for those
+    // combinations, so insert one explicitly. Send/Queue is the explicit action.
     if (touchPointer && event.key === 'Enter') {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        event.preventDefault()
+        document.execCommand('insertLineBreak')
+      }
+
       return
     }
 
