@@ -1,5 +1,7 @@
 import type { useSessionActions } from '@/app/session/hooks/use-session-actions'
 import { $workspaceMode, $workspaceNewSessionTarget, $workspaceOwnerKey } from '@/components/pane-shell/workspace-scope'
+import { translateNow } from '@/i18n'
+import { dismissNotification, notify } from '@/store/notifications'
 
 type OpenNewSessionTile = ReturnType<typeof useSessionActions>['openNewSessionTile']
 
@@ -8,6 +10,30 @@ type OpenNewSessionTile = ReturnType<typeof useSessionActions>['openNewSessionTi
 // (the create fronts it when it lands) rather than each starting a twin. The
 // latch is per window, like the tab strip, and clears on success or failure.
 let pendingDraftCreate: null | Promise<void> = null
+
+// A tab cannot appear until session.create answers, and a busy gateway can take
+// seconds. Past this much silence the click has to say something, or it reads
+// as the dead button it used to be.
+const NOTICE_AFTER_MS = 700
+const NOTICE_ID = 'new-session-tab-opening'
+
+function withOpeningNotice(opening: Promise<void>): Promise<void> {
+  const notice = setTimeout(
+    () =>
+      notify({
+        id: NOTICE_ID,
+        kind: 'info',
+        message: translateNow('zones.openingNewSession'),
+        durationMs: 60_000
+      }),
+    NOTICE_AFTER_MS
+  )
+
+  return opening.finally(() => {
+    clearTimeout(notice)
+    dismissNotification(NOTICE_ID)
+  })
+}
 
 /**
  * The tab-strip "+" and ⌘T: open a new session as its own tab (stacked into
@@ -34,15 +60,17 @@ export function openNewSessionTab(openNewSessionTile: OpenNewSessionTile): void 
   const workspaceNewSessionTarget = $workspaceNewSessionTarget.get()
 
   if ($workspaceMode.get() === 'bots' && workspaceNewSessionTarget?.kind === 'route' && workspaceOwnerKey) {
-    void openNewSessionTile('center', {
-      listed: false,
-      route: workspaceNewSessionTarget.route,
-      workspaceScope: {
-        ownerRoute: workspaceNewSessionTarget.route,
-        workspaceMode: 'bots',
-        workspaceOwnerKey
-      }
-    })
+    void withOpeningNotice(
+      openNewSessionTile('center', {
+        listed: false,
+        route: workspaceNewSessionTarget.route,
+        workspaceScope: {
+          ownerRoute: workspaceNewSessionTarget.route,
+          workspaceMode: 'bots',
+          workspaceOwnerKey
+        }
+      })
+    )
 
     return
   }
@@ -51,7 +79,7 @@ export function openNewSessionTab(openNewSessionTile: OpenNewSessionTile): void 
     return
   }
 
-  const create = openNewSessionTile('center', { listed: false }).finally(() => {
+  const create = withOpeningNotice(openNewSessionTile('center', { listed: false })).finally(() => {
     if (pendingDraftCreate === create) {
       pendingDraftCreate = null
     }

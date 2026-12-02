@@ -12,6 +12,7 @@ import { createClientSessionState } from '@/lib/chat-runtime'
 import { clearSessionDraft, freshDraftScope } from '@/store/composer'
 import { $defaultProfileRoute, setDefaultProfile } from '@/store/default-profile'
 import { requestGatewayForAgent } from '@/store/gateway'
+import { $notifications } from '@/store/notifications'
 import { $activeGatewayProfile, $newChatConnectionId, $newChatProfile, $newChatRoute } from '@/store/profile'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
 import * as session from '@/store/session'
@@ -132,6 +133,7 @@ function reset() {
   $newChatProfile.set(null)
   $newChatConnectionId.set(null)
   window.localStorage.clear()
+  $notifications.set([])
 }
 
 beforeEach(async () => {
@@ -167,6 +169,22 @@ describe('the registered New session "+" action (#145594)', () => {
     // silent no-op (no tab, no focus change, no feedback) that read as broken.
     expect(creates()).toHaveLength(1)
     expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).toEqual(['draft-1'])
+  })
+
+  it('speaks up when the create drags, and clears the notice when it lands', async () => {
+    const releases = holdCreates()
+    const plus = mountPlus()
+    const opening = () => $notifications.get().filter(item => item.message === 'Opening new session…')
+
+    plus()
+    await vi.waitFor(() => expect(creates()).toHaveLength(1))
+    // Nothing yet: the click is only silent for the first 700ms.
+    expect(opening()).toHaveLength(0)
+
+    await vi.waitFor(() => expect(opening()).toHaveLength(1))
+
+    await act(async () => releases.forEach(release => release()))
+    await vi.waitFor(() => expect(opening()).toHaveLength(0))
   })
 
   it('keeps a still-pending create single-flight: repeated clicks land on that one draft', async () => {
