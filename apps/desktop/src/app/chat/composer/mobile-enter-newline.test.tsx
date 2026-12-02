@@ -115,7 +115,7 @@ describe('composer Enter on touch layouts', () => {
     })
 
     expect(notPrevented).toBe(false)
-    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
