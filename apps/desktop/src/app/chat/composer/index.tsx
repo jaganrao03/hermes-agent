@@ -23,7 +23,7 @@ import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
-import { isBrowserHostedDesktop } from '@/lib/platform'
+import { isBrowserHostedDesktop, isTouchFirstBrowser } from '@/lib/platform'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useStoreSelector, useStoresSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
@@ -968,15 +968,14 @@ export function ChatBar({
       return
     }
 
-    // Every browser-hosted surface (phone, TV, tablet, desktop web) gets a
-    // newline from Enter. Pointer capability cannot identify all of them: a
-    // TV reports a fine pointer and no touch points, and a phone in desktop
-    // mode can do the same. The native desktop app keeps Enter-to-send.
-    // Send/Queue is always the explicit button (or Ctrl/Cmd+Enter on a
-    // browser-hosted physical keyboard).
+    // Touch-first browser surfaces (phone, tablet, TV) get a newline from
+    // Enter. Pointer capability cannot identify all of them: a TV reports a
+    // fine pointer and no touch points, and a phone in desktop mode can do the
+    // same. Desktop browsers and the native desktop app keep Enter-to-send.
+    // Ctrl/Cmd+Enter sends an idle draft on every surface.
     const browserHosted = isBrowserHostedDesktop()
     const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey
-    const browserEnter = browserHosted && event.key === 'Enter' && plainEnter
+    const browserEnter = browserHosted && event.key === 'Enter' && plainEnter && (touchPointer || isTouchFirstBrowser())
 
     if (browserEnter) {
       event.preventDefault()

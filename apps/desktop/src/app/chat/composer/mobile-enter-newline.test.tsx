@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // A phone's soft keyboard has no Shift or Ctrl key, so plain Enter inserts a
-// line break on every browser-hosted surface (phone, TV, tablet, desktop web).
-// An external keyboard can send with Ctrl/Cmd+Enter; the native desktop app
-// keeps Enter-to-send.
+// line break on touch-first browser surfaces (phone, tablet, TV). Desktop
+// browsers and the native desktop app keep Enter-to-send; Ctrl/Cmd+Enter sends
+// an idle draft on every surface.
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -119,9 +119,24 @@ describe('composer Enter on touch layouts', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('inserts a line break for Enter on a browser-hosted fine-pointer layout', async () => {
+  it('keeps Enter-to-send on a desktop browser', async () => {
+    const { editor, onSubmit } = await typeHello(false, true)
+
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
+  })
+
+  it('inserts a line break for Enter on a TV browser', async () => {
     const doc = globalThis.document
     const execCommand = vi.fn(() => true)
+
+    const userAgent = vi
+      .spyOn(window.navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36')
 
     Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
 
@@ -138,6 +153,7 @@ describe('composer Enter on touch layouts', () => {
       expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
       expect(onSubmit).not.toHaveBeenCalled()
     } finally {
+      userAgent.mockRestore()
       Reflect.deleteProperty(doc, 'execCommand')
     }
   })
