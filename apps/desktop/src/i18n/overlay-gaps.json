@@ -2324,5 +2324,6 @@
   "zones.closeRunningTitle": ["ja","zh-hant"],
   "zones.newSessionTab": ["ar"],
   "zones.newTab": ["ar","ru"],
+  "zones.openingNewSession": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "zones.zoneMenuLabel": ["ja","zh-hant"]
 }

@@ -3870,6 +3870,7 @@ export interface Translations extends NoticeTranslations {
     closeToRight: string
     closeAll: string
     newSessionTab: string
+    openingNewSession: string
     newTab: string
     pluginDisabled: (pluginId: string) => string
     pluginDisabledBody: string
