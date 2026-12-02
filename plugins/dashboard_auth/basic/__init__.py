@@ -17,8 +17,11 @@ import json
 import logging
 import os
 import secrets
+import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Optional
 
 from hermes_cli.dashboard_auth import DashboardAuthProvider, InvalidCredentialsError, RefreshExpiredError, Session
@@ -81,6 +84,90 @@ def _verify_password(password: str, encoded: str) -> bool:
 # Verified against when the username is unknown so "no such user" and "wrong
 # password" take comparable time.
 _DUMMY_HASH = hash_password("dummy-password-for-constant-time-verify")
+
+
+# ---- Recovery: rotate the credential from the sign-in page ----------------
+# The account's own sudo password authorises the rewrite, so the operator can
+# recover a forgotten dashboard password without a shell, a restart or an edit
+# of config.yaml. The hash is persisted to the same ``.env`` the gateway boots
+# from, and handed to the live provider so the new password works immediately.
+
+_ENV_KEY = "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH"
+
+
+def env_file_path(home=None) -> Path:
+    """The ``.env`` holding the dashboard credential (``$HERMES_HOME/.env``)."""
+    base = Path(home).expanduser() if home else None
+    if base is None:
+        base = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    return base / ".env"
+
+
+def persist_password_hash(new_hash: str, *, home=None) -> Path:
+    """Write *new_hash* as ``HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`` in the home's ``.env``.
+
+    A timestamped ``.env.bak.<ts>`` copy is written first, the line is replaced in place
+    (appended when absent), and the file is swapped atomically at mode 0600 — no
+    delete-and-recreate, so an interrupted write cannot leave the home without a credential.
+    """
+    if not new_hash or not new_hash.startswith("scrypt$"):
+        raise ValueError("refusing to persist a non-scrypt password hash")
+    path = env_file_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if path.exists():
+        backup = path.with_name(f"{path.name}.bak.{time.strftime('%Y%m%d-%H%M%S')}")
+        backup.write_bytes(path.read_bytes())
+        os.chmod(backup, 0o600)
+    lines = text.splitlines()
+    out, hit = [], 0
+    for line in lines:
+        if line.startswith(_ENV_KEY + "="):
+            out.append(f"{_ENV_KEY}={new_hash}")
+            hit += 1
+        else:
+            out.append(line)
+    if not hit:
+        out.append(f"{_ENV_KEY}={new_hash}")
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".env.rotate.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def verify_sudo_password(password: str, *, timeout: float = 20.0) -> tuple[bool, str]:
+    """True when *password* is this account's sudo password.
+
+    ``sudo -S -k -v`` reads the password from stdin (no tty needed) and ``-k`` drops any
+    cached credential first, so a stale timestamp can never stand in for the real password.
+    The timestamp is dropped again afterwards either way: a web request must not leave a
+    live root credential behind for whatever runs next in the shell.
+    """
+    if not password:
+        return False, "no password supplied"
+    try:
+        check = subprocess.run(["sudo", "-S", "-k", "-v"], check=False, input=password + "\n",
+                               capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"sudo is unavailable: {exc}"
+    finally:
+        try:
+            subprocess.run(["sudo", "-k"], check=False, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if check.returncode == 0:
+        return True, ""
+    detail = (check.stderr or "").strip().splitlines()
+    return False, (detail[-1] if detail else "sudo rejected the password")
 
 
 # ---- Token signing (stateless HMAC-signed blobs) ----
@@ -146,6 +233,19 @@ class BasicAuthProvider(NonInteractiveMixin, DashboardAuthProvider):
         if not (username_ok and password_ok):
             raise InvalidCredentialsError("invalid username or password")
         return self._mint_session(self._username)
+
+    # ---- recovery ----------------------------------------------------------
+
+    def set_password_hash(self, password_hash: str) -> None:
+        """Swap the credential this live provider verifies against.
+
+        Called by the forgot-password route after it has already persisted the hash, so the
+        new password works in the running gateway — no restart, and no window where the
+        stored credential and the accepted one disagree.
+        """
+        if not password_hash or not password_hash.startswith("scrypt$"):
+            raise ValueError("password_hash must be an scrypt hash")
+        self._password_hash = password_hash
 
     # ---- session lifecycle -------------------------------------------------
 

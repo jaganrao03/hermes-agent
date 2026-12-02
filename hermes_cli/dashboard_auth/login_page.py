@@ -256,6 +256,22 @@ _LOGIN_HTML_TEMPLATE = """\
     font-size: 0.82rem;
     letter-spacing: 0.02em;
   }}
+  .form-ok {{
+    color: #6fd48a;
+    font-size: 0.82rem;
+    letter-spacing: 0.02em;
+  }}
+  .form-hint {{
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+    text-align: center;
+    color: color-mix(in srgb, var(--foreground) 55%, transparent);
+  }}
+  .form-hint a {{
+    color: var(--midground);
+    text-decoration: none;
+  }}
+  .form-hint a:hover {{ text-decoration: underline; }}
   .provider-form .provider-btn {{
     margin-top: 0.25rem;
   }}
@@ -289,8 +305,8 @@ _LOGIN_HTML_TEMPLATE = """\
 <main>
   <div class="brand">Nous<span class="dot"></span>Research</div>
   <div class="card">
-    <h1>Sign in</h1>
-    <p class="subtitle">Choose a sign-in method to continue to the Hermes Agent dashboard.</p>
+    <h1>{heading}</h1>
+    <p class="subtitle">{subtitle}</p>
     <div class="provider-list">
 {provider_buttons}
     </div>
@@ -560,6 +576,8 @@ def render_login_html(*, next_path: str = "", prefix: str = "") -> str:
     html_out = _LOGIN_HTML_TEMPLATE.format(
         provider_buttons="\n".join(buttons),
         password_script=_PASSWORD_FORM_SCRIPT if needs_password_script else "",
+        heading="Sign in",
+        subtitle="Choose a sign-in method to continue to the Hermes Agent dashboard.",
     )
     # Inject the reverse-proxy prefix so the password-login JS can read
     # it from the <main> element's data attribute, and rewrite the font
@@ -611,7 +629,8 @@ def render_native_provider_choice_html(
         return _EMPTY_HTML
     return _apply_proxy_prefix(
         _LOGIN_HTML_TEMPLATE.format(
-            provider_buttons="\n".join(buttons), password_script=""),
+            provider_buttons="\n".join(buttons),            password_script="", heading="Sign in",
+            subtitle="Choose a sign-in method to continue to the Hermes Agent dashboard."),
         prefix)
 
 
@@ -647,5 +666,107 @@ def _render_password_form(provider, next_path: str, *, prefix: str = "") -> str:
         f'        </label>\n'
         f'        <div class="form-error" role="alert" hidden></div>\n'
         f'        <button class="provider-btn" type="submit">Sign in</button>\n'
+        f'        <p class="form-hint"><a href="'
+        f'{html.escape(prefix, quote=True)}/auth/forgot-password">Forgot password?</a></p>'
         f'      </form>'
     )
+
+
+# ---------------------------------------------------------------------------
+# Password recovery (GET/POST /auth/forgot-password)
+#
+# Gated by the account's own sudo password rather than by being signed in — the
+# user who needs this page is, by definition, locked out. See
+# ``plugins.dashboard_auth.basic.verify_sudo_password`` for the check and
+# ``persist_password_hash`` for where the new credential lands.
+# ---------------------------------------------------------------------------
+
+_FORGOT_FORM_HTML = """\
+      <form class="provider-form" data-forgot="1" autocomplete="on">
+        <div class="form-title">Authorise with your system (sudo) password</div>
+        <label class="field">
+          <span class="field-label">System (sudo) password</span>
+          <input class="field-input" type="password" name="sudo_password"
+                 autocomplete="current-password" required>
+        </label>
+        <label class="field">
+          <span class="field-label">New dashboard password</span>
+          <input class="field-input" type="password" name="new_password"
+                 autocomplete="new-password" minlength="8" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Confirm new password</span>
+          <input class="field-input" type="password" name="confirm_password"
+                 autocomplete="new-password" minlength="8" required>
+        </label>
+        <div class="form-error" role="alert" hidden></div>
+        <div class="form-ok" role="status" hidden></div>
+        <button class="provider-btn" type="submit">Set new password</button>
+        <p class="form-hint"><a href="{prefix}/login">Back to sign in</a></p>
+      </form>"""
+
+_FORGOT_FORM_SCRIPT = """\
+<script>
+(function () {
+  var mainEl = document.querySelector('main');
+  var prefix = (mainEl && mainEl.getAttribute('data-prefix')) || '';
+  var form = document.querySelector('form[data-forgot]');
+  if (!form) { return; }
+  function val(name) {
+    var el = form.querySelector('input[name=' + name + ']');
+    return el ? el.value : '';
+  }
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var err = form.querySelector('.form-error');
+    var ok = form.querySelector('.form-ok');
+    var btn = form.querySelector('button[type=submit]');
+    if (err) { err.hidden = true; err.textContent = ''; }
+    if (ok) { ok.hidden = true; ok.textContent = ''; }
+    if (btn) { btn.disabled = true; }
+    fetch(prefix + '/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        sudo_password: val('sudo_password'),
+        new_password: val('new_password'),
+        confirm_password: val('confirm_password')
+      })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (resp.ok) {
+          if (ok) { ok.textContent = 'Password updated. Taking you to sign in…'; ok.hidden = false; }
+          window.setTimeout(function () { window.location.assign(prefix + '/login'); }, 1200);
+          return;
+        }
+        var msg = (data && data.detail) ? String(data.detail) : 'Password reset failed. Please try again.';
+        if (resp.status === 429) { msg = 'Too many attempts. Wait a few minutes and try again.'; }
+        if (err) { err.textContent = msg; err.hidden = false; }
+        if (btn) { btn.disabled = false; }
+      });
+    }).catch(function () {
+      if (err) { err.textContent = 'Network error. Please try again.'; err.hidden = false; }
+      if (btn) { btn.disabled = false; }
+    });
+  });
+})();
+</script>"""
+
+
+def render_forgot_password_html(*, prefix: str = "") -> str:
+    """Full HTML for ``GET /auth/forgot-password``.
+
+    Same card chrome as ``/login``; the form collects the account's sudo password plus the
+    new dashboard password twice. ``prefix`` is the reverse-proxy mount, applied to the form's
+    link and (via ``_apply_proxy_prefix``) to the submit script.
+    """
+    form = _FORGOT_FORM_HTML.replace("{prefix}", html.escape(prefix, quote=True))
+    out = _LOGIN_HTML_TEMPLATE.format(
+        heading="Reset password",
+        subtitle=("Locked out? Confirm it is you with this machine&rsquo;s system (sudo) "
+                  "password, then choose a new dashboard password."),
+        provider_buttons=form,
+        password_script=_FORGOT_FORM_SCRIPT,
+    )
+    return _apply_proxy_prefix(out, prefix)

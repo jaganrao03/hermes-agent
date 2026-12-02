@@ -18,6 +18,7 @@ allowlists the public ones.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
 import time
@@ -43,7 +44,7 @@ from hermes_cli.dashboard_auth.cookies import (
     parse_pkce_payload, read_pkce_cookie, read_session_cookies, set_pkce_cookie,
     set_session_cookies)
 from hermes_cli.dashboard_auth.login_page import (
-    render_login_html, render_native_provider_choice_html)
+    render_forgot_password_html, render_login_html, render_native_provider_choice_html)
 from hermes_cli.dashboard_auth.refresh_singleflight import refresh_session_coalesced
 from hermes_cli.dashboard_auth.request_utils import (
     access_token_max_age, client_ip as _client_ip, is_safe_next_path)
@@ -508,6 +509,114 @@ async def auth_password_login(request: Request, body: _PasswordLoginBody):
     else:
         _set_session(resp, request, session)
     return resp
+
+
+# --- Public: password recovery, authorised by the account's sudo password ----
+# The caller is locked out by definition, so there is no session to check. The
+# proof of identity is the machine's own sudo password: it is verified through
+# `sudo -S -k -v`, never stored, and never compared against anything we ship.
+# A successful reset rewrites the scrypt hash in the home's `.env` and swaps the
+# live provider's hash, so the new password works without a gateway restart.
+
+_FORGOT_RATE_MAX_ATTEMPTS = 3
+_FORGOT_RATE_WINDOW_SEC = 15 * 60.0
+_forgot_attempts: OrderedDict[str, deque[float]] = OrderedDict()
+
+#: Tailscale hands out 100.64.0.0/10; ``ipaddress`` does not call every CGNAT
+#: address private on all supported interpreters, so the range is matched too.
+_TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _recovery_rate_limited(ip: str) -> bool:
+    """Three recovery attempts per 15 min per client.
+
+    A wrong guess is also a failed sudo attempt, which ``pam_faillock`` counts, so this
+    endpoint must never become a password-guessing oracle against the OS account.
+    """
+    now = time.monotonic()
+    cutoff = now - _FORGOT_RATE_WINDOW_SEC
+    with _pw_attempts_lock:
+        key = ip or "_unknown_"
+        if key not in _forgot_attempts and len(_forgot_attempts) >= _PW_RATE_MAX_BUCKETS:
+            for stale in [k for k, b in _forgot_attempts.items() if not b or b[-1] < cutoff]:
+                _forgot_attempts.pop(stale, None)
+            while key not in _forgot_attempts and len(_forgot_attempts) >= _PW_RATE_MAX_BUCKETS:
+                _forgot_attempts.popitem(last=False)
+        bucket = _forgot_attempts.setdefault(key, deque())
+        _forgot_attempts.move_to_end(key)
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= _FORGOT_RATE_MAX_ATTEMPTS:
+            return True
+        bucket.append(now)
+        return False
+
+
+def _recovery_network_allowed(request: Request) -> bool:
+    """Serve recovery only to the machine itself and private networks.
+
+    The form takes a sudo password, so the open internet must never see it: loopback,
+    Tailscale's CGNAT range and RFC1918 addresses are allowed; anything else is refused.
+    """
+    try:
+        addr = ipaddress.ip_address((_client_ip(request) or "").strip())
+    except ValueError:
+        return False
+    return addr.is_loopback or addr.is_private or addr in _TAILSCALE_CGNAT
+
+
+class _ForgotPasswordBody(BaseModel):
+    sudo_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+    confirm_password: str = Field(max_length=1024)
+
+
+@router.get("/auth/forgot-password", name="auth_forgot_password")
+async def auth_forgot_password(request: Request) -> HTMLResponse:
+    """Render the recovery form (public: the visitor cannot sign in yet)."""
+    return HTMLResponse(render_forgot_password_html(prefix=_prefix(request)), headers=_NO_STORE)
+
+
+@router.post("/auth/forgot-password", name="auth_forgot_password_reset")
+async def auth_forgot_password_reset(request: Request, body: _ForgotPasswordBody):
+    """Set a new dashboard password after verifying the account's sudo password.
+
+    On success: hash the new password, persist it to ``$HERMES_HOME/.env`` (timestamped
+    backup, atomic replace), and give the hash to the running provider — no restart, and no
+    interval where the stored credential and the accepted one disagree.
+    """
+    provider = get_provider("basic")
+    if provider is None or not getattr(provider, "supports_password", False):
+        raise _http(404, "No username/password provider is configured")
+    if not _recovery_network_allowed(request):
+        _login_failure(request, "basic", "recovery_source_denied")
+        raise _http(403, "Password recovery is limited to this machine and private networks.")
+    if _recovery_rate_limited(_client_ip(request)):
+        _login_failure(request, "basic", "recovery_rate_limited")
+        raise _http(429, "Too many recovery attempts. Try again later.")
+    if len(body.new_password) < 8:
+        raise _http(400, "The new password must be at least 8 characters.")
+    if body.new_password != body.confirm_password:
+        raise _http(400, "The new passwords do not match.")
+
+    from plugins.dashboard_auth.basic import (
+        hash_password, persist_password_hash, verify_sudo_password)
+
+    ok, why = await run_in_threadpool(verify_sudo_password, body.sudo_password)
+    if not ok:
+        _login_failure(request, "basic", "recovery_sudo_mismatch")
+        _log.warning("dashboard-auth: password recovery refused: %s", why)
+        raise _http(401, "That is not this machine's sudo password.")
+
+    new_hash = hash_password(body.new_password)
+    saved = await run_in_threadpool(persist_password_hash, new_hash)
+    rotate = getattr(provider, "set_password_hash", None)
+    if rotate is not None:
+        rotate(new_hash)  # live provider: the new password works now, no restart
+    _audit(request, AuditEvent.LOGIN_SUCCESS, provider="basic", reason="password_reset")
+    _log.warning("dashboard-auth: dashboard password reset via sudo from %s (written to %s)",
+                 _client_ip(request), saved)
+    return JSONResponse({"ok": True, "saved_to": str(saved)})
 
 
 @router.post("/auth/logout", name="auth_logout")
