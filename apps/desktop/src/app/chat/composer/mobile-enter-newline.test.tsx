@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// A phone's soft keyboard has no Shift key, so Enter is the only way to insert
-// a line break. Every browser-hosted surface (phone, TV, tablet, desktop web)
-// gets a newline from Enter; Send is the explicit button. The native desktop
-// app keeps Enter-to-send.
+// A phone's soft keyboard has no Shift or Ctrl key, so plain Enter inserts a
+// line break on every browser-hosted surface (phone, TV, tablet, desktop web).
+// An external keyboard can send with Ctrl/Cmd+Enter; the native desktop app
+// keeps Enter-to-send.
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -106,26 +106,17 @@ describe('composer Enter on touch layouts', () => {
     }
   })
 
-  it('inserts a real line break for Ctrl+Enter on a touch layout', async () => {
-    const doc = globalThis.document
-    const execCommand = vi.fn(() => true)
+  it('sends for Ctrl+Enter on a browser-hosted touch layout', async () => {
+    const { editor, onSubmit } = await typeHello(true)
+    let notPrevented = false
 
-    Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' })
+    })
 
-    try {
-      const { editor, onSubmit } = await typeHello(true)
-      let notPrevented = false
-
-      await act(async () => {
-        notPrevented = fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' })
-      })
-
-      expect(notPrevented).toBe(false)
-      expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
-      expect(onSubmit).not.toHaveBeenCalled()
-    } finally {
-      Reflect.deleteProperty(doc, 'execCommand')
-    }
+    expect(notPrevented).toBe(false)
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
   it('inserts a line break for Enter on a browser-hosted fine-pointer layout', async () => {

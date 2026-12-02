@@ -976,7 +976,7 @@ export function ChatBar({
     // browser-hosted physical keyboard).
     const browserHosted = isBrowserHostedDesktop()
     const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey
-    const browserEnter = browserHosted && event.key === 'Enter' && (touchPointer || plainEnter)
+    const browserEnter = browserHosted && event.key === 'Enter' && plainEnter
 
     if (browserEnter) {
       event.preventDefault()
@@ -985,23 +985,32 @@ export function ChatBar({
       return
     }
 
-    // Cmd/Ctrl+Enter queues a follow-up while a turn runs. Plain Enter steers
-    // a text-only draft, so both live-turn actions stay reachable by keyboard.
-    if (!touchPointer && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+    // Ctrl/Cmd+Enter is the keyboard send: send an idle draft, or queue a
+    // follow-up while a turn runs. This also gives an external keyboard on a
+    // phone/TV a deliberate send shortcut while plain Enter stays a newline.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
       event.preventDefault()
 
-      if (busy && !disabled) {
-        // As with plain Enter, source the just-typed content from the DOM so a
-        // fast keypress cannot queue a stale draft.
-        const editorText = liveComposerDraft(editorRef.current, draftRef.current)
+      // Source the just-typed content from the DOM so a fast keypress cannot
+      // send or queue a stale draft.
+      const editorText = liveComposerDraft(editorRef.current, draftRef.current)
 
-        if (editorText !== draftRef.current) {
-          draftRef.current = editorText
-          setComposerText(editorText)
-        }
-
-        queueDraft()
+      if (editorText !== draftRef.current) {
+        draftRef.current = editorText
+        setComposerText(editorText)
       }
+
+      if (disabled) {
+        return
+      }
+
+      if (busy) {
+        queueDraft()
+
+        return
+      }
+
+      submitDraft()
 
       return
     }
