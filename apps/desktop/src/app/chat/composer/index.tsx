@@ -23,6 +23,7 @@ import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useStoreSelector, useStoresSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
@@ -967,12 +968,17 @@ export function ChatBar({
       return
     }
 
-    // Touch layouts have no Shift key: the soft keyboard's Enter is the only
-    // newline key. Insert it ourselves instead of relying on the native edit:
-    // the composer primitive also listens for Enter and can suppress the
-    // browser's default line break even when it does not submit. Send/Queue is
-    // the explicit action.
-    if (touchPointer && event.key === 'Enter') {
+    // Every browser-hosted surface (phone, TV, tablet, desktop web) gets a
+    // newline from Enter. Pointer capability cannot identify all of them: a
+    // TV reports a fine pointer and no touch points, and a phone in desktop
+    // mode can do the same. The native desktop app keeps Enter-to-send.
+    // Send/Queue is always the explicit button (or Ctrl/Cmd+Enter on a
+    // browser-hosted physical keyboard).
+    const browserHosted = isBrowserHostedDesktop()
+    const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey
+    const browserEnter = browserHosted && event.key === 'Enter' && (touchPointer || plainEnter)
+
+    if (browserEnter) {
       event.preventDefault()
       document.execCommand('insertLineBreak')
 
@@ -981,9 +987,6 @@ export function ChatBar({
 
     // Cmd/Ctrl+Enter queues a follow-up while a turn runs. Plain Enter steers
     // a text-only draft, so both live-turn actions stay reachable by keyboard.
-    // Keep the touch test on every Enter branch: the early return above is the
-    // primary guard, but a minifier must never let a touch Enter fall through
-    // to queue/send when it drops that return.
     if (!touchPointer && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
       event.preventDefault()
 

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // A phone's soft keyboard has no Shift key, so Enter is the only way to insert
-// a line break. On touch layouts Enter must keep its native newline behavior;
-// Send is the explicit button. Desktop keeps Enter-to-send.
+// a line break. Every browser-hosted surface (phone, TV, tablet, desktop web)
+// gets a newline from Enter; Send is the explicit button. The native desktop
+// app keeps Enter-to-send.
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -26,6 +27,7 @@ const state: ChatBarState = {
 afterEach(() => {
   cleanup()
   $touchPointer.set(false)
+  delete document.documentElement.dataset.hermesDesktopHost
   mainComposerScope.clear()
 })
 
@@ -55,8 +57,14 @@ function Harness({ onSubmit }: { onSubmit: (text: string) => Promise<boolean> })
   )
 }
 
-async function typeHello(touch: boolean) {
+async function typeHello(touch: boolean, browserHosted = touch) {
   $touchPointer.set(touch)
+
+  if (browserHosted) {
+    document.documentElement.dataset.hermesDesktopHost = 'browser'
+  } else {
+    delete document.documentElement.dataset.hermesDesktopHost
+  }
 
   const onSubmit = vi.fn(async (_text: string) => true)
   const view = render(<Harness onSubmit={onSubmit} />)
@@ -120,8 +128,31 @@ describe('composer Enter on touch layouts', () => {
     }
   })
 
-  it('keeps Enter-to-send on a mouse/keyboard layout', async () => {
-    const { editor, onSubmit } = await typeHello(false)
+  it('inserts a line break for Enter on a browser-hosted fine-pointer layout', async () => {
+    const doc = globalThis.document
+    const execCommand = vi.fn(() => true)
+
+    Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
+
+    try {
+      const { editor, onSubmit } = await typeHello(false, true)
+
+      let notPrevented = false
+
+      await act(async () => {
+        notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+      })
+
+      expect(notPrevented).toBe(false)
+      expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
+      expect(onSubmit).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(doc, 'execCommand')
+    }
+  })
+
+  it('keeps Enter-to-send in the native desktop app', async () => {
+    const { editor, onSubmit } = await typeHello(false, false)
 
     await act(async () => {
       fireEvent.keyDown(editor, { key: 'Enter' })
