@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Enter sends on every surface, including phone, tablet and TV soft keyboards.
-// Shift+Enter inserts a line break. Ctrl/Cmd+Enter also sends, and Alt+Enter
-// is deliberately not a shortcut.
+// Phone and tablet browsers insert a newline on plain Enter; the Send button
+// submits. Desktop and TV browsers keep Enter-to-send. Shift+Enter always adds
+// a line, Ctrl/Cmd+Enter still submits, and Alt+Enter is not a shortcut.
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -17,10 +17,24 @@ import type { ChatBarState } from './types'
 
 import { ChatBar } from './index'
 
+const DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+const PHONE_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'
+const TABLET_UA =
+  'Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+const TV_UA =
+  'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K GB ATV3) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+
+const originalUserAgent = Object.getOwnPropertyDescriptor(window.navigator, 'userAgent')
+
 const state: ChatBarState = {
   model: { canSwitch: false, model: '', provider: '' },
   tools: { enabled: false, label: '' },
   voice: { enabled: false, active: false }
+}
+
+function setUserAgent(userAgent: string) {
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: userAgent })
 }
 
 afterEach(() => {
@@ -28,6 +42,12 @@ afterEach(() => {
   $touchPointer.set(false)
   delete document.documentElement.dataset.hermesDesktopHost
   mainComposerScope.clear()
+
+  if (originalUserAgent) {
+    Object.defineProperty(window.navigator, 'userAgent', originalUserAgent)
+  } else {
+    delete (window.navigator as { userAgent?: string }).userAgent
+  }
 })
 
 function Harness({ onSubmit }: { onSubmit: (text: string) => Promise<boolean> }) {
@@ -56,7 +76,8 @@ function Harness({ onSubmit }: { onSubmit: (text: string) => Promise<boolean> })
   )
 }
 
-async function typeHello(touch: boolean, browserHosted = touch) {
+async function typeHello(touch: boolean, browserHosted = touch, userAgent = DESKTOP_UA) {
+  setUserAgent(userAgent)
   $touchPointer.set(touch)
 
   if (browserHosted) {
@@ -81,9 +102,9 @@ async function typeHello(touch: boolean, browserHosted = touch) {
   return { ...view, editor, onSubmit }
 }
 
-describe('composer Enter sends on every surface', () => {
-  it('sends for Enter on a touch layout', async () => {
-    const { editor, onSubmit } = await typeHello(true)
+describe('composer Enter by surface', () => {
+  it('adds a line on plain Enter in a phone browser', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
 
     let notPrevented = false
 
@@ -91,13 +112,43 @@ describe('composer Enter sends on every surface', () => {
       notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
     })
 
-    expect(notPrevented).toBe(false)
+    expect(notPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('adds a line on plain Enter in a tablet browser', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, TABLET_UA)
+
+    let notPrevented = false
+
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    expect(notPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('submits from the Send button in a phone browser', async () => {
+    const { editor, onSubmit, getByRole } = await typeHello(true, true, PHONE_UA)
+
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Send' }))
+    })
+
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('sends for Ctrl+Enter on a browser-hosted touch layout', async () => {
-    const { editor, onSubmit } = await typeHello(true)
+  it('sends for Ctrl+Enter on a phone browser', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
+
     let notPrevented = false
 
     await act(async () => {
@@ -110,7 +161,7 @@ describe('composer Enter sends on every surface', () => {
   })
 
   it('keeps Enter-to-send on a desktop browser', async () => {
-    const { editor, onSubmit } = await typeHello(false, true)
+    const { editor, onSubmit } = await typeHello(false, true, DESKTOP_UA)
 
     await act(async () => {
       fireEvent.keyDown(editor, { key: 'Enter' })
@@ -120,8 +171,8 @@ describe('composer Enter sends on every surface', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('sends for Enter on a TV browser', async () => {
-    const { editor, onSubmit } = await typeHello(false, true)
+  it('keeps Enter-to-send on a TV browser', async () => {
+    const { editor, onSubmit } = await typeHello(false, true, TV_UA)
 
     let notPrevented = false
 
@@ -134,8 +185,8 @@ describe('composer Enter sends on every surface', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('leaves Shift+Enter to insert a line break', async () => {
-    const { editor, onSubmit } = await typeHello(true)
+  it('leaves Shift+Enter to insert a line break in a phone browser', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
 
     let notPrevented = false
 
@@ -148,7 +199,7 @@ describe('composer Enter sends on every surface', () => {
   })
 
   it('keeps Enter-to-send in the native desktop app', async () => {
-    const { editor, onSubmit } = await typeHello(false, false)
+    const { editor, onSubmit } = await typeHello(false, false, DESKTOP_UA)
 
     await act(async () => {
       fireEvent.keyDown(editor, { key: 'Enter' })

@@ -22,14 +22,33 @@ export const isLinuxPlatform = (): boolean =>
   typeof navigator !== 'undefined' && /linux/i.test(navigator.platform || navigator.userAgent || '')
 
 /**
- * A phone, tablet, or TV browser: a surface whose only practical Enter key is
- * a newline. Desktop browsers keep Enter-to-send. Android TV and other set-top
- * browsers report a fine pointer and no touch points, so pointer capability
- * alone cannot make this distinction.
+ * A phone or tablet browser: Enter inserts a newline and the Send button
+ * submits, because the soft keyboard's Enter key is the easiest way to reach
+ * the next line. Desktop and TV browsers keep Enter-to-send — a TV remote has
+ * no practical Send button, and its browser reports a fine pointer with no
+ * touch points, so pointer capability alone cannot make this distinction.
  */
-export const isTouchFirstBrowser = (): boolean =>
-  typeof navigator !== 'undefined' &&
-  /android|iphone|ipad|ipod|mobile|tablet|tv|bravia|aft|web0s/i.test(navigator.userAgent)
+export const isHandheldBrowser = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false
+  }
+
+  const userAgent = navigator.userAgent
+
+  // Check TV first: Android TV and Fire TV user agents also contain "Android",
+  // and some report "Mobile". Their Enter key must keep sending.
+  if (/tv|bravia|aft|web0s|googletv|crkey|smart-tv/i.test(userAgent)) {
+    return false
+  }
+
+  if (/ipad|tablet|android|iphone|ipod|mobile/i.test(userAgent)) {
+    return true
+  }
+
+  // iPadOS 13+ can request a desktop user agent (Macintosh) while remaining a
+  // touch device. A real Mac reports maxTouchPoints 0.
+  return /macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1
+}
 
 /** Globals the Hermes web server injects into the page it serves. */
 export interface BrowserHostGlobals {

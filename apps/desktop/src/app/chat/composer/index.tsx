@@ -15,6 +15,7 @@ import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
+import { isHandheldBrowser } from '@/lib/platform'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useStoreSelector, useStoresSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
@@ -967,10 +968,18 @@ export function ChatBar({
       return
     }
 
-    // Enter submits on every surface; Shift+Enter inserts a line break. The
-    // browser's own contentEditable default handles the break, and Alt+Enter
-    // is deliberately not a send shortcut.
-    const enterIntent = composerEnterIntent(event.nativeEvent)
+    // Desktop/TV: Enter submits, Shift+Enter inserts a line break. Phone and
+    // tablet: plain Enter inserts a line break (the Send button submits);
+    // Ctrl/Cmd+Enter still submits for a hardware keyboard. The browser's own
+    // contentEditable default handles the break, and Alt+Enter is deliberately
+    // not a send shortcut.
+    const enterIntent = composerEnterIntent(event.nativeEvent, { plainEnterNewline: isHandheldBrowser() })
+
+    if (enterIntent === 'newline') {
+      event.stopPropagation()
+
+      return
+    }
 
     if (enterIntent === 'submit') {
       event.preventDefault()

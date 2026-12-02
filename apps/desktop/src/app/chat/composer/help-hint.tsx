@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { KbdCombo } from '@/components/ui/kbd'
 import { useI18n } from '@/i18n'
+import { isHandheldBrowser } from '@/lib/platform'
 
 import { COMPLETION_DRAWER_CLASS } from './completion-drawer'
 
@@ -22,6 +23,7 @@ const COMPOSER_HOTKEY_ROWS = [
 export function HelpHint() {
   const { t } = useI18n()
   const c = t.composer
+  const handheld = isHandheldBrowser()
 
   return (
     <div className={COMPLETION_DRAWER_CLASS} data-slot="composer-completion-drawer" data-state="open" role="dialog">
@@ -33,7 +35,15 @@ export function HelpHint() {
 
       <Section title={c.hotkeys}>
         {COMPOSER_HOTKEY_ROWS.map(row => (
-          <HotkeyRow combos={[...row.combos]} description={c.hotkeyDescs[row.id] ?? ''} key={row.id} />
+          <HotkeyRow
+            combos={[...row.combos]}
+            description={
+              handheld && row.id === 'composer.sendNewline'
+                ? 'add a line · tap Send to send'
+                : (c.hotkeyDescs[row.id] ?? '')
+            }
+            key={row.id}
+          />
         ))}
       </Section>
 
