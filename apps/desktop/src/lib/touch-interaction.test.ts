@@ -44,6 +44,25 @@ describe('touch input ownership in the browser-hosted Desktop', () => {
 
     expect($touchPointer.get()).toBe(true)
   })
+
+  it('turns the touch layout on when the browser reports touch points but a fine pointer', async () => {
+    vi.stubGlobal('matchMedia', coarsePointer(false))
+    const original = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints')
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 })
+    vi.resetModules()
+
+    try {
+      const { $touchPointer } = await import('./touch-interaction')
+
+      expect($touchPointer.get()).toBe(true)
+    } finally {
+      if (original) {
+        Object.defineProperty(navigator, 'maxTouchPoints', original)
+      } else {
+        Reflect.deleteProperty(navigator, 'maxTouchPoints')
+      }
+    }
+  })
 })
 
 // Touch handling belongs to the browser-hosted Desktop. Native Desktop on a touchscreen laptop or

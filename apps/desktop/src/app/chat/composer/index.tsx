@@ -982,7 +982,10 @@ export function ChatBar({
 
     // Cmd/Ctrl+Enter queues a follow-up while a turn runs. Plain Enter steers
     // a text-only draft, so both live-turn actions stay reachable by keyboard.
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+    // Keep the touch test on every Enter branch: the early return above is the
+    // primary guard, but a minifier must never let a touch Enter fall through
+    // to queue/send when it drops that return.
+    if (!touchPointer && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
       event.preventDefault()
 
       if (busy && !disabled) {
@@ -1001,7 +1004,7 @@ export function ChatBar({
       return
     }
 
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (!touchPointer && event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
 
       // Decide from the DOM, not React state. `hasComposerPayload` is derived
