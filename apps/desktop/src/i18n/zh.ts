@@ -3210,6 +3210,10 @@ export const zhOverrides = {
 
   composer: {
     message: '消息',
+    camera: '相机',
+    usageSession: '本次会话',
+    usageToday: '今天',
+    usageOffPeak: '非高峰费率',
     wakingProfile: profile => `正在唤醒 ${profile}…`,
     placeholderStarting: '正在启动 Hermes…',
     placeholderReconnecting: '正在重新连接 Hermes…',
@@ -3351,7 +3355,7 @@ export const zhOverrides = {
       'composer.mention': '引用文件、文件夹、URL、git',
       'composer.slash': '斜杠命令面板',
       'composer.help': '此快速帮助 (删除以关闭)',
-      'composer.sendNewline': '发送 · Shift+Enter 换行',
+      'composer.sendNewline': '换行 · 修饰键+Enter发送',
       'composer.sendQueued': '发送下一条排队的回合',
       'keybinds.openPanel': '所有键盘快捷键',
       'composer.cancel': '关闭弹窗 · 取消运行',
@@ -4314,6 +4318,8 @@ export const zhOverrides = {
       refresh: '刷新',
       moreActions: '更多操作',
       branchNewChat: '在新对话中分支',
+      replyToMessage: '回复消息',
+      replyTemplate: quote => `回复 Hermes：\n${quote}\n\n我的回复：`,
       react: '回应',
       dismissError: '关闭错误',
       errorGenericProvider: 'AI 服务',

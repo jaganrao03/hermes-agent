@@ -1,14 +1,6 @@
 import { ComposerPrimitive } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
-import {
-  type ClipboardEvent,
-  type FormEvent,
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef
-} from 'react'
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useTourMarker } from '@/app/chat/tour-marker'
 import type { GatewayRequester } from '@/app/contrib/types'
@@ -59,9 +51,10 @@ import {
 } from './composer-utils'
 import { ContextMenu } from './context-menu'
 import { COMPOSER_AREAS } from './contrib'
-import { ComposerControls } from './controls'
+import { CameraCaptureButton, ComposerControls } from './controls'
 import { ComposerDirectiveActions } from './directive-actions'
 import { COMPOSER_DROP_ACTIVE_CLASS, COMPOSER_DROP_FADE_CLASS } from './drop-affordance'
+import { composerEnterIntent } from './enter-intent'
 import { markActiveComposer, onComposerAttachImagesRequest } from './focus'
 import { HelpHint } from './help-hint'
 import { useAtCompletions } from './hooks/use-at-completions'
@@ -152,6 +145,7 @@ export function ChatBar({
   onPickFiles,
   onPickFolders,
   onPickImages,
+  onCaptureImage,
   onRemoveAttachment,
   onSteer,
   onSteerHidden,
@@ -666,6 +660,35 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
+  // The break at a plain Enter is the browser's own contentEditable default,
+  // which is correct on desktop, in the native app and on keyboards that emit a
+  // real line break. A soft keyboard whose return key is wired to the IME's
+  // action key instead delivers the Enter *without* any insertion, so the
+  // keypress looks like "nothing happened" while the modifier shortcut still
+  // submits (reported on Brave/Android over the Webapp: Enter and Shift+Enter
+  // dead, Ctrl+Enter sends). Give the default a tick to land, then repair it
+  // only when the editor's DOM is untouched. Compare innerHTML rather than text:
+  // a native break lands as a <br> or a block, which adds no text-node content.
+  const ensureLineBreak = (editor: HTMLDivElement) => {
+    const before = editor.innerHTML
+
+    window.setTimeout(() => {
+      if (editorRef.current !== editor || !editor.isConnected) {
+        return
+      }
+
+      // Something landed — the break itself, or committed preedit text on the
+      // way in. Never insert a second one.
+      if (editor.innerHTML !== before) {
+        return
+      }
+
+      recordUndoPoint()
+      insertComposerContentsAtCaret(editor, '\n')
+      scheduleFlushEditorToDraft(editor)
+    }, 60)
+  }
+
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -685,6 +708,10 @@ export function ChatBar({
     // this guard, pressing Enter to finalise a Korean/Japanese/Chinese IME
     // preedit fires submitDraft() and splits the message mid-word.
     if (composingRef.current || event.nativeEvent.isComposing) {
+      if (event.key === 'Enter') {
+        event.stopPropagation()
+      }
+
       return
     }
 
@@ -707,6 +734,8 @@ export function ChatBar({
     // "this Enter is an IME commit, not a user send".  If we let it through,
     // the message fires before the committed text is fully in the DOM.
     if (event.key === 'Enter' && event.keyCode === 229) {
+      event.stopPropagation()
+
       return
     }
 
@@ -968,61 +997,32 @@ export function ChatBar({
       return
     }
 
-    // Touch-first browser surfaces (phone, tablet, TV) get a newline from
-    // Enter. Pointer capability cannot identify all of them: a TV reports a
-    // fine pointer and no touch points, and a phone in desktop mode can do the
-    // same. Desktop browsers and the native desktop app keep Enter-to-send.
-    // Ctrl/Cmd+Enter sends an idle draft on every surface.
+    // Enter semantics differ by surface. Native desktop and desktop browsers
+    // send on plain Enter; touch-first browser surfaces (phone, tablet, TV)
+    // insert a line break, because their soft keyboards have no Shift and a
+    // TV can report a fine pointer with no touch points. Ctrl/Cmd+Enter sends
+    // an idle draft on every surface, and queues while a turn is running.
     const browserHosted = isBrowserHostedDesktop()
-    const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey
-    const browserEnter = browserHosted && event.key === 'Enter' && plainEnter && (touchPointer || isTouchFirstBrowser())
+    const touchFirstBrowser = browserHosted && (touchPointer || isTouchFirstBrowser())
+    const enterIntent = composerEnterIntent(event.nativeEvent)
+    const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+    const plainEnterSends = event.key === 'Enter' && plainEnter && !touchFirstBrowser
 
-    if (browserEnter) {
-      event.preventDefault()
-      document.execCommand('insertLineBreak')
-
-      return
-    }
-
-    // Ctrl/Cmd+Enter is the keyboard send: send an idle draft, or queue a
-    // follow-up while a turn runs. This also gives an external keyboard on a
-    // phone/TV a deliberate send shortcut while plain Enter stays a newline.
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
-      event.preventDefault()
-
-      // Source the just-typed content from the DOM so a fast keypress cannot
-      // send or queue a stale draft.
-      const editorText = liveComposerDraft(editorRef.current, draftRef.current)
-
-      if (editorText !== draftRef.current) {
-        draftRef.current = editorText
-        setComposerText(editorText)
-      }
-
-      if (disabled) {
-        return
-      }
-
-      if (busy) {
-        queueDraft()
-
-        return
-      }
-
-      submitDraft()
+    if (event.key === 'Enter' && enterIntent === 'newline' && touchFirstBrowser) {
+      // Stop propagation so parent/global keyboard handlers cannot reinterpret
+      // it as a send; preserve the browser's contentEditable default by not
+      // preventing the event. ensureLineBreak repairs the Android soft keyboard
+      // case where the return key produces no DOM insertion at all.
+      event.stopPropagation()
+      ensureLineBreak(event.currentTarget)
 
       return
     }
 
-    if (!touchPointer && event.key === 'Enter' && !event.shiftKey) {
+    if (enterIntent === 'submit' || plainEnterSends) {
       event.preventDefault()
+      event.stopPropagation()
 
-      // Decide from the DOM, not React state. `hasComposerPayload` is derived
-      // from the AUI composer state, which lags the latest keystroke by a
-      // render, so on fast typing / IME the just-typed text isn't in state yet.
-      // Without the live read, a real message typed while prompts are queued
-      // would drain the queue instead of sending. submitDraft() re-syncs and
-      // sends the live editor text.
       const editorText = liveComposerDraft(editorRef.current, draftRef.current)
       const hasLivePayload = editorText.trim().length > 0 || attachments.length > 0
 
@@ -1030,27 +1030,35 @@ export function ChatBar({
         return
       }
 
-      if (!busy && !hasLivePayload && queuedPrompts.length > 0) {
-        void drainNextQueued()
+      if (busy && hasLivePayload) {
+        // Source just-typed content from the DOM so a fast keypress cannot
+        // queue a stale draft.
+
+        if (editorText !== draftRef.current) {
+          draftRef.current = editorText
+          setComposerText(editorText)
+        }
+
+        queueDraft()
 
         return
       }
 
-      // Empty Enter while busy. With prompts queued this is the double-send:
-      // the first Enter put the words in the queue, a second delivers them
-      // now — steered into the live turn when a steer can carry them, else
-      // promote + interrupt + drain on settle — mirroring the idle empty-Enter
-      // drain above. With nothing queued it stays a no-op — interrupting is
-      // explicit (Stop/Esc), never a stray Enter after sending. Gate on the live
-      // DOM payload (not the render-lagged composer state) so a message typed
-      // fast / via IME while busy still reaches submitDraft() and gets queued
-      // instead of being mistaken for an empty Enter.
-      if (busy && !hasLivePayload) {
+      if (busy) {
+        // Empty modifier+Enter with a queued prompt is the double-send: the
+        // first modifier+Enter queued it; the second delivers it now. With no
+        // queued prompt, submission stays a no-op — Stop/Esc remain explicit.
         const head = queuedPrompts.find(entry => entry.id !== queueEdit?.entryId)
 
         if (head) {
           void deliverQueuedNow(head.id)
         }
+
+        return
+      }
+
+      if (!hasLivePayload && queuedPrompts.length > 0) {
+        void drainNextQueued()
 
         return
       }
@@ -1195,6 +1203,7 @@ export function ChatBar({
         aria-label={t.composer.message}
         {...composerTextEntryProps(touchPointer)}
         {...tapFocus}
+        aria-multiline="true"
         className={cn(
           'min-h-[1.625rem] min-h-(--composer-input-min-height) max-h-(--composer-input-max-height) cursor-text overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] bg-transparent pb-1 pr-1 pt-1 leading-normal text-foreground outline-none disabled:cursor-not-allowed',
           '**:data-ref-text:cursor-default',
@@ -1209,6 +1218,7 @@ export function ChatBar({
         data-placeholder={placeholder}
         data-slot={RICH_INPUT_SLOT}
         dir={textDirection}
+        enterKeyHint="enter"
         onBeforeInput={handleEditorBeforeInput}
         onBlur={() => {
           // A composition never survives focus loss (Chromium commits the
@@ -1480,7 +1490,8 @@ export function ChatBar({
                   // track past the surface — and every `w-full` child (the fade,
                   // the input/controls row) laid out against that phantom width
                   // and got clipped by overflow-hidden, send button first.
-                  'group/composer-surface relative z-4 isolate grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] overflow-hidden rounded-[inherit]', composerSurfaceRing,
+                  'group/composer-surface relative z-4 isolate grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] overflow-hidden rounded-[inherit]',
+                  composerSurfaceRing,
                   COMPOSER_DROP_FADE_CLASS,
                   dragActive && COMPOSER_DROP_ACTIVE_CLASS
                 )}
@@ -1532,6 +1543,9 @@ export function ChatBar({
                   <div className={cn('grid w-full', controlRowGridClass(singleColumn, stacked))}>
                     <div className="flex translate-y-[3px] items-start gap-(--composer-control-gap) self-start [grid-area:menu]">
                       {contextMenu}
+                      {onCaptureImage && touchPointer && !minimal ? (
+                        <CameraCaptureButton disabled={disabled} onCapture={onCaptureImage} />
+                      ) : null}
                       <ContribSlot area={COMPOSER_AREAS.leading} />
                     </div>
                     <div className="min-w-0 [grid-area:input]">{input}</div>
@@ -1581,7 +1595,12 @@ export function ChatBarFallback() {
       )}
       data-slot="composer-root"
     >
-      <div className={cn('composer-fallback-surface relative isolate h-(--composer-fallback-height) w-full rounded-[inherit]', composerSurfaceRing)}>
+      <div
+        className={cn(
+          'composer-fallback-surface relative isolate h-(--composer-fallback-height) w-full rounded-[inherit]',
+          composerSurfaceRing
+        )}
+      >
         <div aria-hidden className={composerInputBacking} />
       </div>
     </div>

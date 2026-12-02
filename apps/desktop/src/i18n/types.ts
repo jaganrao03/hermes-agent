@@ -3025,6 +3025,15 @@ export interface Translations extends NoticeTranslations {
     files: string
     folder: string
     images: string
+    camera: string
+    usageSession: string
+    usageToday: string
+    usageOffPeak: string
+    usageLimits: string
+    usageLimitsRefresh: string
+    usageLimitsLoading: string
+    usageLimitsError: string
+    usageLimitsNone: string
     pasteImage: string
     url: string
     promptSnippets: string
@@ -3936,6 +3945,8 @@ export interface Translations extends NoticeTranslations {
       refresh: string
       moreActions: string
       branchNewChat: string
+      replyToMessage: string
+      replyTemplate: (quote: string) => string
       react: string
       dismissError: string
       responseStopped: string

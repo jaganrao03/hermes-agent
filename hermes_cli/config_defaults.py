@@ -1160,6 +1160,7 @@ DEFAULT_CONFIG = {
             # ABOVE no_speech_prob_threshold AND avg_logprob BELOW logprob_threshold.
             "vad": True,
             "vad_min_silence_ms": 500,  # min silence (ms) that splits speech chunks
+            "beam_size": 1,  # faster-whisper beam search width (1-5)
             "no_speech_prob_threshold": 0.6,
             "logprob_threshold": -1.0,
             "unload_after_idle_seconds": 0,  # 0 = never; e.g. 300 frees the model after 5min
@@ -1303,6 +1304,9 @@ DEFAULT_CONFIG = {
         "write_approval": False,
         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
+        # Read-only memory base for non-isolated profiles: a Hermes root whose
+        # memories/ directory is prepended to this profile's local entries.
+        "shared_home": "",
         # Periodic built-in memory review; 0 when an external provider auto-extracts.
         "nudge_interval": 10,
         # One external provider: bundled (retaindb, byterover) or catalog-installed (honcho,

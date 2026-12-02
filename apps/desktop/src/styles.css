@@ -78,7 +78,10 @@
     .progress-slide,
     .kanban-arc,
     .glyph-spinner__strip,
-    .decode-cursor-blink
+    .decode-cursor-blink,
+    /* The needs-input dot is the only endless animation in motion.css; it has
+       no business costing frames on a hidden window. */
+    [data-dot-state='needs-input']
   ),
 :root[data-renderer-animations-paused] .arc-border::before,
 :root[data-renderer-animations-paused]
@@ -866,6 +869,129 @@
 
   html[data-hermes-desktop-host='browser'] [data-slot='composer-rich-input'] {
     font-size: max(16px, var(--conversation-text-font-size));
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   PHONE CHROME — the browser-hosted app on a real phone.
+
+   The touch pass above sizes controls for a finger. What is left is the
+   device's own furniture: a notch and a home indicator to inset around, a
+   status bar drawn outside the page (see lib/mobile-chrome.ts), and a tap that
+   must not flash Chrome's translucent blue box over the UI. Gated on the
+   browser host — and, for the insets, a coarse pointer — so native Desktop
+   keeps its window-managed edges.
+   ───────────────────────────────────────────────────────────────────────── */
+html[data-hermes-desktop-host='browser'] {
+  --phone-inset-top: env(safe-area-inset-top, 0px);
+  --phone-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-inset-left: env(safe-area-inset-left, 0px);
+  --phone-inset-right: env(safe-area-inset-right, 0px);
+  -webkit-tap-highlight-color: transparent;
+  /* A downward drag on the page is the browser's pull-to-refresh, which reloads
+     the app mid-conversation. Scrolling stays inside it. */
+  overscroll-behavior-y: none;
+}
+
+html[data-hermes-desktop-host='browser']
+  :is(a, button, input, label, select, textarea, [role='button'], [role='menuitem'], [role='tab']) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: none), (pointer: coarse) {
+  /* The composer sits on the home indicator in a fullscreen home-screen copy. */
+  html[data-hermes-desktop-host='browser'] [data-slot='composer-dock'] {
+    padding-bottom: max(var(--phone-inset-bottom), 0.25rem);
+  }
+
+  /* Landscape notch: keep the text column out from under the cutout. */
+  html[data-hermes-desktop-host='browser'] [data-slot='composer-bounds'] {
+    padding-left: var(--phone-inset-left);
+    padding-right: var(--phone-inset-right);
+  }
+
+  /* Flinging the transcript must not drag the shell or the drawer behind it. */
+  html[data-hermes-desktop-host='browser'] [data-slot='aui_thread-viewport'] {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* A suggestion chip is the main verb on a phone and was a 26px target. The
+     Auto control shares the row and wants the same hit box. */
+  html[data-hermes-desktop-host='browser'] [data-slot='assistant-follow-up-suggestions'] > button {
+    min-height: 2.75rem;
+    align-items: center;
+    padding-inline: 0.875rem;
+    line-height: 1.2;
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-slot='assistant-follow-up-suggestions'] {
+    overscroll-behavior-x: contain;
+  }
+
+  /* A session row's kebab is revealed by hover on a desktop. A phone has no
+     hover, so Archive — the one action that deals with a session whose task is
+     finished — was a 20px invisible tap. Show it, and give it a thumb-sized box
+     that the row's trailing figures yield to. */
+  html[data-hermes-desktop-host='browser'] [data-session-actions] {
+    width: 2.25rem;
+    height: 2.25rem;
+    color: var(--ui-text-tertiary);
+  }
+
+  html[data-hermes-desktop-host='browser'] [data-session-actions] svg {
+    width: 1rem;
+    height: 1rem;
+  }
+}
+
+/* NARROW DRAWER — the pane that slides over the conversation.
+
+   A revealed pane used to appear in one frame. It now travels: the drag hook
+   publishes how far the thumb has pulled as `--drawer-drag` (0 = closed,
+   1 = open) and this turns it into a transform, so the panel sits under the
+   finger and the browser can composite every frame instead of repainting the
+   transcript behind it. Transform only — animating width, left or margin would
+   relayout the whole tree on each frame, which is what made it stutter.
+
+   The transition is what settles the panel after the thumb lifts; while a drag
+   is live the document carries `data-drawer-drag` and the transition is off, or
+   the panel would lag a frame behind the finger. */
+[data-narrow-overlay] {
+  will-change: transform;
+}
+
+[data-narrow-overlay][data-narrow-overlay-side='left'] {
+  transform: translate3d(calc((var(--drawer-drag, 1) - 1) * 100%), 0, 0);
+}
+
+[data-narrow-overlay][data-narrow-overlay-side='right'] {
+  transform: translate3d(calc((1 - var(--drawer-drag, 1)) * 100%), 0, 0);
+}
+
+:root:not([data-drawer-drag]) [data-narrow-overlay] {
+  transition: transform 180ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+[data-narrow-overlay-backdrop] {
+  animation: narrow-drawer-fade 180ms ease-out both;
+}
+
+@keyframes narrow-drawer-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A pane revealed by hover on a desktop follows the same rule, so the motion is
+   identical whether the window is narrow or the pointer is a mouse. */
+@media (prefers-reduced-motion: reduce) {
+  [data-narrow-overlay] {
+    transition: none;
+  }
+
+  [data-narrow-overlay-backdrop] {
+    animation: none;
   }
 }
 

@@ -85,14 +85,68 @@ def effective_runtime_provider(
     return resolved
 
 
+def attribute_model_provider(provider: Any, model: Any, *, static_only: bool = False) -> str:
+    """Provider that actually serves *model* when the caller named none (or named the config default).
+
+    A client that sends a bare model id — desktop/mobile composer, ``/model <id>``, a resumed
+    session's remembered model — leaves the provider unset, and callers used to fall back to
+    ``model.provider`` in config.yaml. Pairing an Anthropic id with ``openai-codex`` sent
+    ``claude-sonnet-5`` to the Codex endpoint, spent its quota probe, 429'd, and reported
+    ``Provider fallback: openai-codex/claude-sonnet-5 unavailable`` — a route that never existed
+    and a provider attribution that was simply wrong. Ask the catalog which provider serves the id
+    instead: stay on the caller's provider when its own catalog (or a native-vendor match) owns the
+    name, and keep the caller's choice when the catalog cannot place it at all.
+
+    ``static_only`` restricts the lookup to the shipped catalogs (no credential probing, no
+    network) so config validation can call it on every startup.
+    """
+    named = str(provider or "").strip()
+    model_id = str(model or "").strip()
+    if not model_id:
+        return named
+    try:
+        if static_only:
+            from hermes_cli.models import detect_static_provider_for_model as detect
+
+            match = detect(model_id, named or "auto")
+        else:
+            from hermes_cli.models import detect_provider_for_model as detect
+
+            match = detect(model_id, named or "auto")
+    except Exception:  # pragma: no cover - catalog lookup must never break a turn
+        logger.debug("provider attribution skipped for %s (catalog lookup failed)", model_id, exc_info=True)
+        return named
+    if not match:
+        return named
+    detected = str(match[0] or "").strip()
+    if not detected or detected.lower() == named.lower():
+        return named
+    logger.info("provider attribution: %s is served by %s, not %s", model_id, detected, named or "(unset)")
+    return detected
+
+
 def pre_agent_fallback_notice(
-    primary_provider: Any, primary_model: Any, fallback_provider: Any, fallback_model: Any
+    primary_provider: Any, primary_model: Any, fallback_provider: Any, fallback_model: Any,
+    reason: str | None = None,
 ) -> str:
     """User-visible one-shot line for a provider switch made during credential resolution, before
     any AIAgent exists (#74349). Shared by the messaging gateway, the TUI/Desktop gateway and cron
-    so the three pre-agent fallback paths cannot drift in wording."""
+    so the three pre-agent fallback paths cannot drift in wording.
+
+    *reason* (``primary_failure_wording(exc)[0]``, e.g. ``rate-limited (429)``) replaces the vague
+    "unavailable" when the caller knows why: a quota window reads as the provider's own limit
+    instead of an outage, and the model is reported with the provider that actually serves it.
+    """
+    # Report the provider that actually serves the model. A session model override layered over
+    # config's ``model.provider`` reported "openai-codex/claude-sonnet-5 unavailable" — a route
+    # nothing ever asked for, so the user read the Codex quota as a Claude failure.
+    if primary_model and primary_provider:
+        primary_provider = attribute_model_provider(primary_provider, primary_model) or primary_provider
     primary_desc = "/".join(str(p).strip() for p in (primary_provider, primary_model) if p) or "primary"
     fallback_desc = "/".join(str(p).strip() for p in (fallback_provider, fallback_model) if p) or "fallback"
+    why = str(reason or "").strip()
+    if why:
+        return f"⚠️ Provider fallback: {primary_desc} {why}; using {fallback_desc} for this response."
     return f"⚠️ Provider fallback: {primary_desc} unavailable; using {fallback_desc} for this response."
 
 

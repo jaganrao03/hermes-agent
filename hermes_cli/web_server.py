@@ -495,6 +495,13 @@ async def _token_auth_seam(request: Request, call_next):
         return await token_auth_middleware(request, call_next)
 
 
+@app.middleware("http")
+async def _hardening_headers_seam(request: Request, call_next):
+    """Registered last = outermost: nosniff / no-referrer / DENY on /login and /api/*, even on auth rejections."""
+    from hermes_cli.dashboard_auth.security_headers import hardening_headers_middleware
+    return await hardening_headers_middleware(request, call_next)
+
+
 _DASHBOARD_HEALTH_WINDOW_SECONDS = 300.0
 
 
@@ -581,6 +588,12 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
 # *outermost* middleware (Starlette's onion: last-added runs first).
 # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
 # middlewares before CORS can answer, producing 401 instead of 204 + headers.
+# Compress text responses (JS/CSS/JSON/HTML). The webapp bundle was served raw: the main JS is
+# 3.4 MB (1.0 MB gzipped), the syntax-highlighter bundle 19.5 MB (3.3 MB), noticeable over
+# Tailscale. Starlette's GZipMiddleware skips text/event-stream and compresses >=128 KiB
+# bodies in a worker thread, so streaming and the event loop are unaffected.
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])
 
 
@@ -809,6 +822,7 @@ from hermes_cli.web_routers import (
     delegation as _delegation_routes,
     webapp_access as _webapp_access_routes,
     ui_preferences as _ui_preferences_routes,
+    usage_limits as _usage_limits_routes,
 )
 
 import hermes_cli.web_routers.desktop_plugins as _desktop_plugin_routes
@@ -847,6 +861,7 @@ app.include_router(_profiles_routes.router)
 app.include_router(_skills_routes.router)
 app.include_router(_tools_routes.router)
 app.include_router(_analytics_routes.router)
+app.include_router(_usage_limits_routes.router)
 app.include_router(_chat_ws_routes.router)
 app.include_router(_chat_workspaces_routes.router)
 app.include_router(_dashboard_ui_routes.router)

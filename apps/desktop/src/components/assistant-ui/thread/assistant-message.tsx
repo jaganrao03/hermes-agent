@@ -28,8 +28,10 @@ import { ChangedFilesCard } from '@/components/assistant-ui/thread/changed-files
 import {
   contentHasVisibleText,
   messageContentText,
+  partText,
   pickPrimaryPreviewTarget
 } from '@/components/assistant-ui/thread/content'
+import { FollowUpSuggestions } from '@/components/assistant-ui/thread/follow-up-suggestions'
 import { MessageHoverTime } from '@/components/assistant-ui/thread/message-hover-time'
 import { MESSAGE_PARTS_COMPONENTS } from '@/components/assistant-ui/thread/message-parts'
 import { ReactionPicker } from '@/components/assistant-ui/thread/message-reactions'
@@ -238,14 +240,37 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
   const responseTail = responseIds.length === 0 || responseIds.at(-1) === messageId
   const { t } = useI18n()
 
-  // PERF: this component must NOT subscribe to the streaming text, and no
-  // longer subscribes to the streaming STATUS either. Every selector here
-  // returns a value that stays referentially stable across token flushes
-  // (booleans, '' while running), so the 30 Hz delta stream only re-renders
-  // the markdown part and the tiny status leaves — not the footer, the
-  // preview block, or this root.
+  // PERF: this component must NOT subscribe to the streaming text; every
+  // selector here returns a value that stays referentially stable across token
+  // flushes (booleans, '' while running), so the 30 Hz delta stream only
+  // re-renders the markdown part and the tiny status leaves — not the footer,
+  // the preview block, or this root.
   const hasVisibleText = useAuiState(s => contentHasVisibleText(s.message.content))
-  const sessionId = useStore(useSessionView().$runtimeId)
+
+  // The gateway's own turn time for the latest user message, in Unix seconds.
+  // Only `timelineTimestamp` counts: createdAt falls back to *now* for a
+  // timestamp-less row, which would make every cached suggestion look stale.
+  const latestUserTimestamp = useAuiState(s => {
+    for (let index = s.thread.messages.length - 1; index >= 0; index -= 1) {
+      const message = s.thread.messages[index]
+
+      if (message.role !== 'user') {
+        continue
+      }
+
+      const value = (message.metadata?.custom as { timelineTimestamp?: unknown } | undefined)?.timelineTimestamp
+
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+    }
+
+    return undefined
+  })
+
+  const sessionView = useSessionView()
+  const sessionId = useStore(sessionView.$runtimeId)
+  const storedSessionId = useStore(sessionView.$storedId)
+  const followUpSessionId = storedSessionId || sessionId || ''
+  const followUpFallbackSessionId = storedSessionId && sessionId && storedSessionId !== sessionId ? sessionId : undefined
   const approval = useStore(useMemo(() => sessionApprovalRequest(sessionId), [sessionId]))
 
   const activityOnly = useAuiState(
@@ -342,14 +367,23 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
           {hasVisibleText &&
             responseTail &&
             (!isInterim || (responseIds.length > 0 && responseIds.at(-1) === messageId)) && (
-              <AssistantFooter
-                durationS={turnDurationS}
-                fullResponseAvailable={fullResponseAvailable}
-                getFullResponseText={getFullResponseText}
-                getMessageText={getMessageText}
-                messageId={messageId}
-                onBranchInNewChat={onBranchInNewChat}
-              />
+              <>
+                <AssistantFooter
+                  durationS={turnDurationS}
+                  fullResponseAvailable={fullResponseAvailable}
+                  getFullResponseText={getFullResponseText}
+                  getMessageText={getMessageText}
+                  messageId={messageId}
+                  onBranchInNewChat={onBranchInNewChat}
+                />
+                {!isInterim && (
+                  <FollowUpSuggestions
+                    fallbackSessionId={followUpFallbackSessionId}
+                    freshAfter={latestUserTimestamp}
+                    sessionId={followUpSessionId}
+                  />
+                )}
+              </>
             )}
           {/* Last thing in the turn — under the action bar, the way Cursor ends a
           turn on its summary rather than burying it above the controls. */}
@@ -1340,6 +1374,9 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const { t } = useI18n()
   const copy = t.assistant.thread
   const { reload: reloadMessage, disabled: reloadDisabled } = useActionBarReload()
+  const scope = useComposerScope()
+  const replyDisabled = useAuiState(s => s.thread.isDisabled)
+  const replyMessageRuntime = useMessageRuntime()
   const touch = useStore($touchPointer)
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -1377,6 +1414,27 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
       }
     : undefined
 
+  const replyToMessage = () => {
+    const content = replyMessageRuntime.getState().content
+
+    const text: string = typeof content === 'string' ? content : Array.isArray(content) ? content.reduce((state, part) => {
+      const value = partText(part)
+
+      if (value) {
+        state.text += state.separated && state.text ? `\n\n${value}` : value
+        state.separated = false
+      } else if (typeof part === 'object' && part !== null && 'type' in part && part.type !== 'text') {
+        state.separated = true
+      }
+
+      return state
+    }, { text: '', separated: false }).text : ''
+
+    if (!text.trim()) { return }
+    const quote = text.split('\n').map(line => `> ${line}`).join('\n')
+    requestComposerInsert(copy.replyTemplate(quote), { mode: 'block', target: scope.target, visibleOnly: true })
+  }
+
   const copyButton = (
     <CopyButton
       appearance="icon"
@@ -1413,6 +1471,9 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
       >
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
+          {!replyDisabled && <TooltipIconButton onClick={replyToMessage} tooltip={copy.replyToMessage}>
+            <Codicon name="reply" />
+          </TooltipIconButton>}
           {branchInNewChat && (
             <TooltipIconButton onClick={branchInNewChat} tooltip={copy.branchNewChat}>
               <GitForkIcon className="size-3.5" />
@@ -1431,6 +1492,9 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
+            {!replyDisabled && <TooltipIconButton onClick={replyToMessage} tooltip={copy.replyToMessage}>
+              <Codicon name="reply" />
+            </TooltipIconButton>}
             {copyButton}
             <ActionsMenu
               ariaLabel={copy.moreActions}

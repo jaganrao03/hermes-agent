@@ -5,6 +5,7 @@ import type { CSSProperties, ReactElement, PointerEvent as ReactPointerEvent } f
 import { SessionDraftTitle } from '@/app/chat/session-draft-title'
 import { SessionStatusDot } from '@/app/chat/session-status-dot'
 import { PALETTE_AREA, type PaletteContribution, paletteToggle } from '@/app/command-palette/contrib'
+import { AppBadgeSync } from '@/app/shell/app-badge-sync'
 import { type StatusbarItem } from '@/app/shell/statusbar-controls'
 import { InlinePreviewDirective } from '@/components/assistant-ui/inline-preview-directive'
 import { IdleMount } from '@/components/idle-mount'
@@ -33,11 +34,12 @@ import {
   toggleTargetZoneTabStrip
 } from '@/components/pane-shell/tree/store'
 import { $workspaceOwnerLabels, workspaceOwnerTitle } from '@/components/pane-shell/workspace-scope'
-import { SidebarProvider } from '@/components/ui/sidebar'
+import { MAIN_CONTENT_ID, SidebarProvider } from '@/components/ui/sidebar'
 import { discoverBundledPlugins } from '@/contrib/plugins'
 import { Slot } from '@/contrib/react/slot'
 import { registry } from '@/contrib/registry'
 import { discoverRuntimePlugins } from '@/contrib/runtime-loader'
+import { useDrawerSwipe } from '@/hooks/use-drawer-swipe'
 import { LocalizedTabTitle, translateNow } from '@/i18n'
 import { NEW_SESSION_TITLE, sessionTitle as storedSessionTitle } from '@/lib/chat-runtime'
 import {
@@ -782,6 +784,10 @@ registerPaneCloser('files', () =>
 // ---------------------------------------------------------------------------
 
 export function ContribController() {
+  // Phone drawer gestures: drag the conversation right to open the session
+  // sidebar, flick it back left to close. A no-op on a mouse or a wide window.
+  useDrawerSwipe()
+
   const sidebarOpen = useStore($sidebarOpen)
   const statusbarVisible = useStore($statusbarVisible)
 
@@ -817,6 +823,8 @@ export function ContribController() {
     >
       <ContribWiring>
         <AppContextMenu />
+        {/* Installed-PWA icon badge: how many approvals are waiting. */}
+        <AppBadgeSync />
         {/* App-owned answer to a plugin's ctx.preview.executeJavaScript. Plugins
             run in every window kind, so each shell mounts it. */}
         <PluginPreviewConsentDialog />
@@ -828,7 +836,13 @@ export function ContribController() {
           // painted by <body> is the only thing between the page and the
           // vibrancy material.
           data-contrib-shell=""
+          id={MAIN_CONTENT_ID}
+          role="main"
           style={{ '--titlebar-height': '0px' } as CSSProperties}
+          // Focus target for the sidebar's skip link: the shell is the one
+          // element guaranteed to exist once per window, so the id can never
+          // collide the way a per-session chat surface would in split view.
+          tabIndex={-1}
         >
           <LayoutTreeRoot titlebar />
 

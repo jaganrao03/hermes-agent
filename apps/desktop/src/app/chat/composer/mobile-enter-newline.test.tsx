@@ -84,26 +84,18 @@ async function typeHello(touch: boolean, browserHosted = touch) {
 
 describe('composer Enter on touch layouts', () => {
   it('inserts a line break for Enter on a touch layout instead of sending', async () => {
-    const doc = globalThis.document
-    const execCommand = vi.fn(() => true)
+    const { editor, onSubmit } = await typeHello(true)
 
-    Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
+    let notPrevented = false
 
-    try {
-      const { editor, onSubmit } = await typeHello(true)
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+      await new Promise(resolve => setTimeout(resolve, 90))
+    })
 
-      let notPrevented = false
-
-      await act(async () => {
-        notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
-      })
-
-      expect(notPrevented).toBe(false)
-      expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
-      expect(onSubmit).not.toHaveBeenCalled()
-    } finally {
-      Reflect.deleteProperty(doc, 'execCommand')
-    }
+    expect(notPrevented).toBe(true)
+    expect(editor.querySelectorAll('br')).toHaveLength(1)
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('sends for Ctrl+Enter on a browser-hosted touch layout', async () => {
@@ -131,14 +123,9 @@ describe('composer Enter on touch layouts', () => {
   })
 
   it('inserts a line break for Enter on a TV browser', async () => {
-    const doc = globalThis.document
-    const execCommand = vi.fn(() => true)
-
     const userAgent = vi
       .spyOn(window.navigator, 'userAgent', 'get')
       .mockReturnValue('Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36')
-
-    Object.defineProperty(doc, 'execCommand', { configurable: true, value: execCommand })
 
     try {
       const { editor, onSubmit } = await typeHello(false, true)
@@ -147,14 +134,14 @@ describe('composer Enter on touch layouts', () => {
 
       await act(async () => {
         notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+        await new Promise(resolve => setTimeout(resolve, 90))
       })
 
-      expect(notPrevented).toBe(false)
-      expect(execCommand).toHaveBeenCalledWith('insertLineBreak')
+      expect(notPrevented).toBe(true)
+      expect(editor.querySelectorAll('br')).toHaveLength(1)
       expect(onSubmit).not.toHaveBeenCalled()
     } finally {
       userAgent.mockRestore()
-      Reflect.deleteProperty(doc, 'execCommand')
     }
   })
 

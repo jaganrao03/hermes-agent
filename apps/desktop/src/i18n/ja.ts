@@ -2290,6 +2290,10 @@ export const jaOverrides = {
 
   composer: {
     message: 'メッセージ',
+    camera: 'カメラ',
+    usageSession: 'このセッション',
+    usageToday: '今日',
+    usageOffPeak: 'オフピーク料金',
     wakingProfile: profile => `${profile} を起動中…`,
     placeholderStarting: 'Hermes を起動中...',
     placeholderReconnecting: 'Hermes に再接続中…',
@@ -2423,7 +2427,7 @@ export const jaOverrides = {
       'composer.mention': 'ファイル、フォルダー、URL、Git を参照',
       'composer.slash': 'スラッシュコマンドパレット',
       'composer.help': 'クイックヘルプ（削除で閉じる）',
-      'composer.sendNewline': '送信 · 改行は Shift+Enter',
+      'composer.sendNewline': '改行 · 修飾キー+Enterで送信',
       'composer.sendQueued': '次のキュー済みターンを送信',
       'keybinds.openPanel': 'すべてのキーボードショートカット',
       'composer.cancel': 'ポップオーバーを閉じる · 実行をキャンセル',
@@ -3339,6 +3343,8 @@ export const jaOverrides = {
       refresh: '更新',
       moreActions: 'その他のアクション',
       branchNewChat: '新しいチャットでブランチ',
+      replyToMessage: 'メッセージに返信',
+      replyTemplate: quote => `Hermesへの返信:\n${quote}\n\n返信:`,
       react: 'リアクション',
       dismissError: 'エラーを閉じる',
       errorGenericProvider: 'AI サービス',

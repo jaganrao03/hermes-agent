@@ -44,7 +44,8 @@ vi.mock('@/i18n', () => ({
           sessionActions: 'Session actions',
           sessionRunning: 'Running',
           todoProgress: 'Tasks completed',
-          waitingForAnswer: 'Waiting for answer'
+          waitingForAnswer: 'Waiting for answer',
+          ownedByProfile: (profile: string) => `Owned by ${profile}`
         }
       },
       assistant: {
@@ -57,7 +58,6 @@ vi.mock('@/i18n', () => ({
   })
 }))
 
-vi.mock('@/app/chat/profile-tag', () => ({ ProfileTag: () => null }))
 vi.mock('@/app/chat/session-drag', () => ({ startSessionDrag: vi.fn() }))
 // PlatformAvatar is intentionally NOT mocked (do not reintroduce this — see
 // #67500, Gille's third pass): it's a forwardRef component that spreads its
@@ -441,6 +441,30 @@ describe('SidebarSessionRow inside the sortable list', () => {
     expect(title.closest('[data-reorder-handle]')).toBeNull()
     fireEvent.click(title)
     expect(onResume).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SidebarSessionRow profile ownership badges', () => {
+  it('shows the assigned profile for every source, including default', () => {
+    const sources = [
+      'cli', 'tui', 'telegram', 'discord', 'slack', 'whatsapp', 'whatsapp_cloud', 'signal',
+      'matrix', 'email', 'sms', 'cron', 'tool', 'oneshot', 'api_server', 'acp', 'hermes_flow',
+      'vulcan_delegate', 'webhook'
+    ]
+
+    for (const source of sources) {
+      for (const profile of ['default', `profile-${source}`]) {
+        const { unmount } = renderRow(makeSession({
+          id: `sid-${source}-${profile}`,
+          profile,
+          source,
+          title: `${source} ${profile}`
+        }))
+
+        expect(screen.getByRole('img', { name: `Owned by ${profile}` })).toBeTruthy()
+        unmount()
+      }
+    }
   })
 })
 
