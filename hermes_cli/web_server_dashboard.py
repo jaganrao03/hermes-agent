@@ -2,6 +2,7 @@
 """
 
 import asyncio
+import gzip
 import logging
 import json
 import os
@@ -100,6 +101,73 @@ _HEADLESS_MSG = (
     "Headless backend (hermes serve): web UI disabled — use "
     "`hermes dashboard` for the browser UI."
 )
+
+
+#: Suffixes worth compressing. The webapp bundle is ~18 MB of JS and
+#: ``assets/main.*.js`` alone is 2.86 MB; served raw, a phone over Tailscale pays
+#: all of it on every cold load. Fonts (woff/woff2) are already compressed.
+_GZIP_SUFFIXES = frozenset(
+    {".js", ".mjs", ".cjs", ".css", ".json", ".svg", ".map", ".txt", ".html", ".wasm"}
+)
+
+# (path, mtime, size) -> gzipped bytes. Assets are content-hashed and immutable, so
+# an entry can never go stale for a given key; the cap only bounds a long-lived process.
+_GZIP_CACHE: dict[tuple[str, float, int], bytes] = {}
+_GZIP_CACHE_MAX = 256
+
+
+def _request_accepts_gzip(scope) -> bool:
+    for key, value in scope.get("headers") or ():
+        if key == b"accept-encoding" and b"gzip" in value.lower():
+            return True
+    return False
+
+
+def _gzip_compressible(body: bytes) -> bytes:
+    return gzip.compress(body, 6)
+
+
+def _maybe_gzip_file_response(response, scope):
+    """Return ``response`` re-encoded as gzip when the client asked for it.
+
+    Only whole-file asset responses (hashed bundle output) are touched; streaming and
+    SSE endpoints never pass through here, so token streaming is unaffected.
+    """
+    if getattr(response, "status_code", None) != 200:
+        return response
+    if not _request_accepts_gzip(scope):
+        response.headers["Vary"] = "Accept-Encoding"
+        return response
+    raw_path = getattr(response, "path", None)
+    if raw_path is None:
+        return response
+    file_path = Path(raw_path)
+    if file_path.suffix.lower() not in _GZIP_SUFFIXES:
+        return response
+    try:
+        stat = file_path.stat()
+    except OSError:
+        return response
+    if stat.st_size < 1024:
+        return response
+    key = (str(file_path), stat.st_mtime, stat.st_size)
+    body = _GZIP_CACHE.get(key)
+    if body is None:
+        try:
+            body = _gzip_compressible(file_path.read_bytes())
+        except OSError:
+            return response
+        if len(_GZIP_CACHE) >= _GZIP_CACHE_MAX:
+            _GZIP_CACHE.clear()
+        _GZIP_CACHE[key] = body
+    headers = {
+        name: value
+        for name, value in response.headers.items()
+        if name.lower() not in ("content-length", "content-encoding")
+    }
+    headers["Content-Encoding"] = "gzip"
+    headers["Vary"] = "Accept-Encoding"
+    return Response(content=body, media_type=response.media_type, headers=headers)
 
 
 def mount_spa(application: FastAPI):
@@ -242,9 +310,13 @@ def mount_spa(application: FastAPI):
             for asset_dir in ("/fonts/", "/fonts-terminal/", "/ds-assets/", "/assets/"):
                 for quote in ("", '"', "'"):
                     css = css.replace(f"url({quote}{asset_dir}", f"url({quote}{prefix}{asset_dir}")
-        return Response(
-            content=css, media_type="text/css", headers={"Cache-Control": _IMMUTABLE_ASSET_CACHE_CONTROL}
-        )
+        body = css.encode("utf-8")
+        headers = {"Cache-Control": _IMMUTABLE_ASSET_CACHE_CONTROL}
+        if len(body) >= 1024 and _request_accepts_gzip(request.scope):
+            body = _gzip_compressible(body)
+            headers["Content-Encoding"] = "gzip"
+            headers["Vary"] = "Accept-Encoding"
+        return Response(content=body, media_type="text/css", headers=headers)
 
     class _ImmutableAssetFiles(StaticFiles):
         """StaticFiles that marks hashed bundle assets immutable so reloads skip revalidation."""
@@ -253,6 +325,7 @@ def mount_spa(application: FastAPI):
             response = await super().get_response(path, scope)
             if response.status_code == 200:
                 response.headers["Cache-Control"] = _IMMUTABLE_ASSET_CACHE_CONTROL
+                return _maybe_gzip_file_response(response, scope)
             return response
 
     asset_files: dict[Path, StaticFiles] = {}
