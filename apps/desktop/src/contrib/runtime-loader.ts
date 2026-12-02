@@ -527,7 +527,16 @@ export async function loadRuntimePlugin(
     // reactivates via the handle above) — it just never registers. A root-level
     // `defaultEnabled: false` caps the plugin's own default: the user's explicit
     // enable still wins, a plugin can't self-enable past its root's posture.
-    if (pluginActive(plugin.id, (plugin.defaultEnabled ?? true) && (options.defaultEnabled ?? true))) {
+    const enabledByDefault = (plugin.defaultEnabled ?? true) && (options.defaultEnabled ?? true)
+    const active = pluginActive(plugin.id, enabledByDefault)
+
+    // The decision, in one line: "plugin loaded but never appeared" is otherwise
+    // invisible — the row publishes as 'disabled' and the console said nothing.
+    console.info(
+      `[desktop-plugins] ${plugin.id}: ${active ? 'mounting' : `NOT mounting (default ${enabledByDefault ? 'on' : 'off'}, no user decision)`}`
+    )
+
+    if (active) {
       activate()
     }
 
@@ -592,6 +601,13 @@ async function diskRoots(): Promise<DiskRoot[]> {
  *  the record carries the package name so the Plugins page pairs it with the
  *  agent row. */
 const PACKAGE_MARKER = '.hermes-package.json'
+
+/** Unified packages ship their Desktop half opt-in (GHSA-mcfc-hp25-cjv7), so an
+ *  absent user decision leaves the plugin inert. Packages named here are the
+ *  local exception: this install mounts them on boot without the Plugins toggle.
+ *  Keep the list short — every entry is a package whose UI is trusted to run
+ *  unasked. */
+const DEFAULT_ON_PACKAGES = new Set(['ultimate-dashboard'])
 
 interface PackageMarker {
   /** The package is a symlinked dev checkout; `source` is its `desktop/` dir. */
@@ -891,7 +907,9 @@ async function scanDiskPlugins(reloadKnown = false): Promise<void> {
 
       try {
         ;({ entries } = await desktop.readDir(root.dir))
-      } catch {
+      } catch (error) {
+        console.warn(`[desktop-plugins] cannot read root ${root.dir}`, error)
+
         continue // Root missing (no plugins yet) — the poll/watch reconciles.
       }
 
@@ -904,7 +922,9 @@ async function scanDiskPlugins(reloadKnown = false): Promise<void> {
 
         try {
           file = await resolveDiskPluginEntry(desktop, dir.path, root.entrySegments)
-        } catch {
+        } catch (error) {
+          console.warn(`[desktop-plugins] cannot resolve entry for ${dir.name}`, error)
+
           continue // Folder changed during the metadata walk; the next tick reconciles.
         }
 
@@ -927,8 +947,9 @@ async function scanDiskPlugins(reloadKnown = false): Promise<void> {
         const marker = await readPackageMarker(desktop, dir.path)
 
         const record: DiskPlugin = {
-          // A unified package's desktop half ships opt-in, like its agent half.
-          defaultEnabled: marker ? false : undefined,
+          // A unified package's desktop half ships opt-in, like its agent half —
+          // except the packages this install mounts on boot (DEFAULT_ON_PACKAGES).
+          defaultEnabled: marker ? DEFAULT_ON_PACKAGES.has(marker.package) : undefined,
           file,
           id: null,
           origin: dir.name,
@@ -952,6 +973,12 @@ async function scanDiskPlugins(reloadKnown = false): Promise<void> {
       }
     }
 
+    // One line per scan naming what was found — the missing half of "the plugin
+    // is installed but nothing shows up".
+    if (seen.size > 0) {
+      console.info(`[desktop-plugins] scan: ${seen.size} plugin file(s) under ${roots.map(root => root.dir).join(', ')}`)
+    }
+
     // Folder deleted -> plugin gone, cleanly (inventory row included).
     for (const [file, record] of disk) {
       if (seen.has(file)) {
@@ -960,8 +987,10 @@ async function scanDiskPlugins(reloadKnown = false): Promise<void> {
 
       retireDiskPlugin(file, record)
     }
-  } catch {
-    // No plugin roots (or no gateway yet) — nothing to reconcile.
+  } catch (error) {
+    // No plugin roots (or no gateway yet) — nothing to reconcile. Log it anyway:
+    // a silent throw here looks exactly like "no plugins installed".
+    console.warn('[desktop-plugins] scan failed', error)
   } finally {
     scanning = false
   }
