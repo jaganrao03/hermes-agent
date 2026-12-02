@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// A phone's soft keyboard has no Shift or Ctrl key, so plain Enter inserts a
-// line break on touch-first browser surfaces (phone, tablet, TV). Desktop
-// browsers and the native desktop app keep Enter-to-send; Ctrl/Cmd+Enter sends
-// an idle draft on every surface.
+// Enter sends on every surface, including phone, tablet and TV soft keyboards.
+// Shift+Enter inserts a line break. Ctrl/Cmd+Enter also sends, and Alt+Enter
+// is deliberately not a shortcut.
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -82,20 +81,19 @@ async function typeHello(touch: boolean, browserHosted = touch) {
   return { ...view, editor, onSubmit }
 }
 
-describe('composer Enter on touch layouts', () => {
-  it('inserts a line break for Enter on a touch layout instead of sending', async () => {
+describe('composer Enter sends on every surface', () => {
+  it('sends for Enter on a touch layout', async () => {
     const { editor, onSubmit } = await typeHello(true)
 
     let notPrevented = false
 
     await act(async () => {
       notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
-      await new Promise(resolve => setTimeout(resolve, 90))
     })
 
-    expect(notPrevented).toBe(true)
-    expect(editor.querySelectorAll('br')).toHaveLength(1)
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(notPrevented).toBe(false)
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
   it('sends for Ctrl+Enter on a browser-hosted touch layout', async () => {
@@ -122,27 +120,31 @@ describe('composer Enter on touch layouts', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('inserts a line break for Enter on a TV browser', async () => {
-    const userAgent = vi
-      .spyOn(window.navigator, 'userAgent', 'get')
-      .mockReturnValue('Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36')
+  it('sends for Enter on a TV browser', async () => {
+    const { editor, onSubmit } = await typeHello(false, true)
 
-    try {
-      const { editor, onSubmit } = await typeHello(false, true)
+    let notPrevented = false
 
-      let notPrevented = false
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+    })
 
-      await act(async () => {
-        notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
-        await new Promise(resolve => setTimeout(resolve, 90))
-      })
+    expect(notPrevented).toBe(false)
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
+  })
 
-      expect(notPrevented).toBe(true)
-      expect(editor.querySelectorAll('br')).toHaveLength(1)
-      expect(onSubmit).not.toHaveBeenCalled()
-    } finally {
-      userAgent.mockRestore()
-    }
+  it('leaves Shift+Enter to insert a line break', async () => {
+    const { editor, onSubmit } = await typeHello(true)
+
+    let notPrevented = false
+
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true })
+    })
+
+    expect(notPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('keeps Enter-to-send in the native desktop app', async () => {

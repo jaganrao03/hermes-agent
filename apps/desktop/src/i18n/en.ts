@@ -3464,7 +3464,7 @@ export const en: Translations = {
       'composer.mention': 'reference files, folders, urls, git',
       'composer.slash': 'slash command palette',
       'composer.help': 'this quick help (delete to dismiss)',
-      'composer.sendNewline': 'new line · mod+Enter to send',
+      'composer.sendNewline': 'Enter sends · Shift+Enter adds a line',
       'composer.sendQueued': 'send next queued turn',
       'keybinds.openPanel': 'all keyboard shortcuts',
       'composer.cancel': 'close popover · cancel run',

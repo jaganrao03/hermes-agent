@@ -15,7 +15,6 @@ import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
-import { isBrowserHostedDesktop, isTouchFirstBrowser } from '@/lib/platform'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useStoreSelector, useStoresSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
@@ -660,35 +659,6 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
-  // The break at a plain Enter is the browser's own contentEditable default,
-  // which is correct on desktop, in the native app and on keyboards that emit a
-  // real line break. A soft keyboard whose return key is wired to the IME's
-  // action key instead delivers the Enter *without* any insertion, so the
-  // keypress looks like "nothing happened" while the modifier shortcut still
-  // submits (reported on Brave/Android over the Webapp: Enter and Shift+Enter
-  // dead, Ctrl+Enter sends). Give the default a tick to land, then repair it
-  // only when the editor's DOM is untouched. Compare innerHTML rather than text:
-  // a native break lands as a <br> or a block, which adds no text-node content.
-  const ensureLineBreak = (editor: HTMLDivElement) => {
-    const before = editor.innerHTML
-
-    window.setTimeout(() => {
-      if (editorRef.current !== editor || !editor.isConnected) {
-        return
-      }
-
-      // Something landed — the break itself, or committed preedit text on the
-      // way in. Never insert a second one.
-      if (editor.innerHTML !== before) {
-        return
-      }
-
-      recordUndoPoint()
-      insertComposerContentsAtCaret(editor, '\n')
-      scheduleFlushEditorToDraft(editor)
-    }, 60)
-  }
-
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -997,29 +967,12 @@ export function ChatBar({
       return
     }
 
-    // Enter semantics differ by surface. Native desktop and desktop browsers
-    // send on plain Enter; touch-first browser surfaces (phone, tablet, TV)
-    // insert a line break, because their soft keyboards have no Shift and a
-    // TV can report a fine pointer with no touch points. Ctrl/Cmd+Enter sends
-    // an idle draft on every surface, and queues while a turn is running.
-    const browserHosted = isBrowserHostedDesktop()
-    const touchFirstBrowser = browserHosted && (touchPointer || isTouchFirstBrowser())
+    // Enter submits on every surface; Shift+Enter inserts a line break. The
+    // browser's own contentEditable default handles the break, and Alt+Enter
+    // is deliberately not a send shortcut.
     const enterIntent = composerEnterIntent(event.nativeEvent)
-    const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-    const plainEnterSends = event.key === 'Enter' && plainEnter && !touchFirstBrowser
 
-    if (event.key === 'Enter' && enterIntent === 'newline' && touchFirstBrowser) {
-      // Stop propagation so parent/global keyboard handlers cannot reinterpret
-      // it as a send; preserve the browser's contentEditable default by not
-      // preventing the event. ensureLineBreak repairs the Android soft keyboard
-      // case where the return key produces no DOM insertion at all.
-      event.stopPropagation()
-      ensureLineBreak(event.currentTarget)
-
-      return
-    }
-
-    if (enterIntent === 'submit' || plainEnterSends) {
+    if (enterIntent === 'submit') {
       event.preventDefault()
       event.stopPropagation()
 

@@ -156,7 +156,7 @@ function Harness({
 }
 
 describe('composer keyboard submit — live DOM vs stale composer state (#39630)', () => {
-  it('keeps plain Enter as a newline instead of submitting', async () => {
+  it('submits on plain Enter without bubbling', async () => {
     const onSubmit = vi.fn()
 
     const { getByTestId } = render(
@@ -172,11 +172,12 @@ describe('composer keyboard submit — live DOM vs stale composer state (#39630)
       fireEvent.keyDown(editor, { key: 'Enter' })
     })
 
-    expect(onSubmit).not.toHaveBeenCalled()
-    expect(event?.defaultPrevented).toBe(false)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit).toHaveBeenCalledWith('first line')
+    expect(event?.defaultPrevented).toBe(true)
   })
 
-  it('does not let plain Enter bubble into an ancestor submit handler', () => {
+  it('keeps Shift+Enter as a newline and stops it bubbling', () => {
     const onSubmit = vi.fn()
 
     const submitFromAncestor = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -191,7 +192,7 @@ describe('composer keyboard submit — live DOM vs stale composer state (#39630)
       </div>
     )
 
-    fireEvent.keyDown(getByTestId('editor'), { key: 'Enter' })
+    fireEvent.keyDown(getByTestId('editor'), { key: 'Enter', shiftKey: true })
 
     expect(onSubmit).not.toHaveBeenCalled()
   })
