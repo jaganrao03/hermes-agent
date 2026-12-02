@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+// A phone's soft keyboard has no Shift key, so Enter is the only way to insert
+// a line break. On touch layouts Enter must keep its native newline behavior;
+// Send is the explicit button. Desktop keeps Enter-to-send.
+import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { I18nProvider } from '@/i18n'
+import { $touchPointer } from '@/lib/touch-interaction'
+import { mainComposerScope } from '@/store/composer'
+
+import { RICH_INPUT_SLOT } from './rich-editor'
+import type { ChatBarState } from './types'
+
+import { ChatBar } from './index'
+
+const state: ChatBarState = {
+  model: { canSwitch: false, model: '', provider: '' },
+  tools: { enabled: false, label: '' },
+  voice: { enabled: false, active: false }
+}
+
+afterEach(() => {
+  cleanup()
+  $touchPointer.set(false)
+  mainComposerScope.clear()
+})
+
+function Harness({ onSubmit }: { onSubmit: (text: string) => Promise<boolean> }) {
+  const runtime = useExternalStoreRuntime({
+    convertMessage: (message: ThreadMessageLike) => message,
+    isRunning: false,
+    messages: [] as ThreadMessageLike[],
+    onNew: async () => {}
+  })
+
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <MemoryRouter>
+        <I18nProvider configClient={null} initialLocale="en">
+          <ChatBar
+            busy={false}
+            disabled={false}
+            gateway={null}
+            onCancel={vi.fn()}
+            onSubmit={onSubmit}
+            state={state}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    </AssistantRuntimeProvider>
+  )
+}
+
+async function typeHello(touch: boolean) {
+  $touchPointer.set(touch)
+
+  const onSubmit = vi.fn(async (_text: string) => true)
+  const view = render(<Harness onSubmit={onSubmit} />)
+  const editor = view.container.querySelector<HTMLElement>(`[data-slot="${RICH_INPUT_SLOT}"]`)!
+
+  // jsdom does not make contenteditable focusable like Chromium does.
+  editor.tabIndex = 0
+
+  await act(async () => {
+    editor.focus()
+    editor.textContent = 'hello'
+    fireEvent.input(editor)
+  })
+
+  return { ...view, editor, onSubmit }
+}
+
+describe('composer Enter on touch layouts', () => {
+  it('lets Enter insert a newline on a touch layout instead of sending', async () => {
+    const { editor, onSubmit } = await typeHello(true)
+
+    let notPrevented = false
+
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    expect(notPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps Enter-to-send on a mouse/keyboard layout', async () => {
+    const { editor, onSubmit } = await typeHello(false)
+
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
+  })
+})
