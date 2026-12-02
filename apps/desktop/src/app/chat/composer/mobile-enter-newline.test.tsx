@@ -88,6 +88,19 @@ describe('composer Enter on touch layouts', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
+  it('lets Ctrl+Enter insert a newline on a touch layout too', async () => {
+    const { editor, onSubmit } = await typeHello(true)
+
+    let notPrevented = false
+
+    await act(async () => {
+      notPrevented = fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' })
+    })
+
+    expect(notPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('keeps Enter-to-send on a mouse/keyboard layout', async () => {
     const { editor, onSubmit } = await typeHello(false)
 

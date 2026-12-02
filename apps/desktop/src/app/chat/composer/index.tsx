@@ -968,16 +968,10 @@ export function ChatBar({
     }
 
     // Touch layouts have no Shift key: the soft keyboard's Enter is the only
-    // newline key. Let the contentEditable handle it natively and keep Send as
-    // the explicit action. Modified Enter still reaches the queue branch below.
-    if (
-      touchPointer &&
-      event.key === 'Enter' &&
-      !event.shiftKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey
-    ) {
+    // newline key. On a touch layout every Enter — including Ctrl/Cmd+Enter
+    // from a hardware keyboard attached to a phone — keeps its native newline
+    // behavior; Send/Queue is the explicit action.
+    if (touchPointer && event.key === 'Enter') {
       return
     }
 
