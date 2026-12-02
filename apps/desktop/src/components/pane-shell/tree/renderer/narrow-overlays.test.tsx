@@ -301,3 +301,72 @@ describe('narrow overlay of a stacked zone', () => {
     )
   })
 })
+
+describe('narrow overlay touch reveal', () => {
+  // The phone bug this covers: the edge strip's only handler is onMouseEnter,
+  // which a finger never fires, so swiping the left edge did nothing and the
+  // sessions sidebar could only be opened from the titlebar button.
+  const gesture = (points: [number, number][], pointerType = 'touch') => {
+    const [x0, y0] = points[0]
+    fireEvent.pointerDown(globalThis.document, { clientX: x0, clientY: y0, pointerId: 7, pointerType })
+    points.slice(1).forEach(([clientX, clientY]) => {
+      fireEvent.pointerMove(globalThis.document, { clientX, clientY, pointerId: 7, pointerType })
+    })
+    const [x, y] = points[points.length - 1]
+    fireEvent.pointerUp(globalThis.document, { clientX: x, clientY: y, pointerId: 7, pointerType })
+  }
+
+  it('reveals the sessions sidebar when a finger swipes right from the left edge', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+    expect(queryByTestId('sessions-body')).toBeNull()
+
+    gesture([
+      [6, 400],
+      [40, 402],
+      [90, 404]
+    ])
+
+    expect(queryByTestId('sessions-body')).toBeTruthy()
+    expect(globalThis.document.querySelector('[data-narrow-overlay="sessions"]')).toBeTruthy()
+  })
+
+  it('leaves the overlay shut when the drag from the edge is vertical (list scrolling)', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    gesture([
+      [6, 400],
+      [10, 440],
+      [14, 500]
+    ])
+
+    expect(queryByTestId('sessions-body')).toBeNull()
+    expect(globalThis.document.querySelector('[data-narrow-overlay]')).toBeNull()
+  })
+
+  it('ignores a horizontal swipe that starts away from the edge', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    gesture([
+      [300, 400],
+      [360, 400],
+      [400, 400]
+    ])
+
+    expect(queryByTestId('sessions-body')).toBeNull()
+  })
+
+  it('leaves the pointer (mouse) path to the hover strip', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    gesture(
+      [
+        [6, 400],
+        [40, 400],
+        [90, 400]
+      ],
+      'mouse'
+    )
+
+    expect(queryByTestId('sessions-body')).toBeNull()
+  })
+})

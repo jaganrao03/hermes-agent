@@ -49,6 +49,21 @@ export function narrowOverlayWidth(ctx: TrackContext, tree: LayoutNode | null, r
   return track ?? paneChrome(revealed).width ?? '18rem'
 }
 
+/** Which edge a collapsible pane leaves the grid through. */
+const paneSide = (c: Contribution) => (paneChrome(c).placement === 'left' ? 'left' : 'right')
+
+// Touch reveal. A finger has no hover (the edge strip below answers
+// onMouseEnter only) and no ⌘B, so without this a phone cannot open the overlay
+// by gesture at all. A swipe that STARTS in the first 24px of either edge
+// reveals that side's first collapsible, pinned — the same pane the titlebar's
+// Show sidebar opens. Only a horizontal drag counts, so the session list's own
+// vertical scrolling is never stolen; a tap needs the 6px strip itself.
+const EDGE_SWIPE_START_PX = 24
+const EDGE_SWIPE_STRIP_PX = 6
+const EDGE_SWIPE_DISTANCE_PX = 48
+const EDGE_SWIPE_TAP_MS = 300
+const EDGE_SWIPE_TAP_SLOP_PX = 8
+
 export function NarrowOverlays() {
   const titlebarHeight = useTitlebarHeight()
   const narrow = useStore($narrowViewport)
@@ -169,9 +184,117 @@ export function NarrowOverlays() {
     }
   }, [narrow, solo])
 
-  const sideOf = (c: Contribution) => (paneChrome(c).placement === 'left' ? 'left' : 'right')
+  const sideOf = paneSide
   const revealed = reveal ? collapsibles.find(p => p.id === reveal.id) : undefined
   const sides = [...new Set(collapsibles.map(sideOf))]
+
+  // See EDGE_SWIPE_* above: on touch, the strip never fires its mouseenter, so
+  // the gesture is the only reveal a phone has. Registered on document in the
+  // capture phase so a pane's own pointer handlers (session drag, composer)
+  // cannot swallow the start of the swipe.
+  useEffect(() => {
+    if (!narrow || solo) {
+      return
+    }
+
+    let start: { id: string; side: 'left' | 'right'; x: number; y: number; t: number } | null = null
+    let fired = false
+
+    const onPointerDown = (event: PointerEvent) => {
+      // A mouse has the hover strip; only a finger or pen needs the gesture.
+      if (event.pointerType === 'mouse') {
+        return
+      }
+
+      const width = window.innerWidth
+      const fromLeft = event.clientX <= EDGE_SWIPE_START_PX
+      const fromRight = width > 0 && event.clientX >= width - EDGE_SWIPE_START_PX
+
+      if (!fromLeft && !fromRight) {
+        return
+      }
+
+      const side: 'left' | 'right' = fromLeft ? 'left' : 'right'
+      const first = collapsiblesRef.current.find(p => paneSide(p) === side)
+
+      if (!first) {
+        return
+      }
+
+      start = { id: first.id, side, x: event.clientX, y: event.clientY, t: Date.now() }
+      fired = false
+    }
+
+    const openEdge = () => {
+      const id = start?.id
+
+      if (!id) {
+        return
+      }
+
+      fired = true
+      // Never replace a reveal the user already has open.
+      setReveal(current => current ?? { id, pinned: true })
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!start || fired) {
+        return
+      }
+
+      const dx = event.clientX - start.x
+      const dy = event.clientY - start.y
+
+      // Vertical intent belongs to the list under the finger, not to the edge.
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > EDGE_SWIPE_TAP_SLOP_PX) {
+        start = null
+
+        return
+      }
+
+      if ((start.side === 'left' ? dx : -dx) >= EDGE_SWIPE_DISTANCE_PX) {
+        openEdge()
+      }
+    }
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (start && !fired) {
+        const dx = event.clientX - start.x
+        const dy = event.clientY - start.y
+        const towardEdge = start.side === 'left' ? dx : -dx
+        const fromEdge = start.side === 'left' ? start.x : window.innerWidth - start.x
+
+        const tap =
+          fromEdge <= EDGE_SWIPE_STRIP_PX &&
+          Math.hypot(dx, dy) <= EDGE_SWIPE_TAP_SLOP_PX &&
+          Date.now() - start.t <= EDGE_SWIPE_TAP_MS
+
+        if (tap || towardEdge >= EDGE_SWIPE_DISTANCE_PX) {
+          openEdge()
+        }
+      }
+
+      start = null
+      fired = false
+    }
+
+    const onPointerCancel = () => {
+      start = null
+      fired = false
+    }
+
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('pointermove', onPointerMove, true)
+    document.addEventListener('pointerup', onPointerUp, true)
+    document.addEventListener('pointercancel', onPointerCancel, true)
+
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('pointermove', onPointerMove, true)
+      document.removeEventListener('pointerup', onPointerUp, true)
+      document.removeEventListener('pointercancel', onPointerCancel, true)
+    }
+  }, [narrow, solo])
 
   // Size the overlay the way the pane's zone is sized while docked: declared
   // width refined by the user's drag override (fixedTrackSize), so a pane the
