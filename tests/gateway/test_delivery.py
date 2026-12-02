@@ -412,6 +412,24 @@ def test_local_delivery_writes_non_ascii_on_windows_codepage(tmp_path, monkeypat
     assert "日次レポート" in written
 
 
+def test_local_delivery_writes_job_id_header(tmp_path, monkeypatch):
+    """Regression: local delivery must stamp the job id into the saved output file."""
+    monkeypatch.setattr("gateway.delivery.get_hermes_home", lambda: tmp_path)
+
+    router = DeliveryRouter(GatewayConfig())
+    result = router._deliver_local(
+        "queue summary", job_id="ab12cd34", job_name="Queue check", metadata=None
+    )
+
+    written = Path(result["path"]).read_text(encoding="utf-8")
+    lines = written.splitlines()
+    timestamp_idx = next(
+        i for i, line in enumerate(lines) if line.startswith("**Timestamp:**")
+    )
+    assert lines[timestamp_idx + 1] == "**Job ID:** ab12cd34"
+    assert "queue summary" in written
+
+
 @pytest.mark.asyncio
 async def test_relay_fronted_telegram_target_receives_payload_above_its_own_limit(tmp_path, monkeypatch):
     """The gateway does not pre-truncate for a relay-fronted Telegram chat.
