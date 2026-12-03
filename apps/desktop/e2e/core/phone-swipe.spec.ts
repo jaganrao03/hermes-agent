@@ -278,7 +278,7 @@ test('phone swipe diagnostic', async () => {
     }))
     }
 
-    for (const sx of (process.env.START_XS ?? '40,120,250').split(',').map(Number)) {
+    for (const sx of (process.env.START_XS ?? '6,40,120,250').split(',').map(Number)) {
       report[`inner-before-${sx}`] = await page.evaluate(() => innerWidth)
       await page.evaluate(() => ((window as unknown as { __ev: string[] }).__ev.length = 0))
       await gesture(sx, 300, 230, 10)

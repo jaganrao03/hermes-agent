@@ -864,6 +864,17 @@
     .overflow-y-auto:not(.overflow-x-auto, .overflow-x-scroll, .overflow-auto, .overflow-scroll, [data-slot='composer-root']) {
     touch-action: pan-y pinch-zoom;
   }
+
+  /* The shell itself is the hit target for a swipe that starts on the edge strip or the
+     background outside a pane. Give those touches the same horizontal opt-out, or Chrome
+     treats a left-edge pull as history navigation before the drawer's pointer listener
+     can see it. Only the root/background is affected: a child scroller is its own scroll
+     container and keeps its own touch-action, so horizontal lists still pan. */
+  html[data-hermes-desktop-host='browser'],
+  html[data-hermes-desktop-host='browser'] body,
+  html[data-hermes-desktop-host='browser'] #root {
+    touch-action: pan-y pinch-zoom;
+  }
 }
 
 @media (hover: none), (pointer: coarse) {
