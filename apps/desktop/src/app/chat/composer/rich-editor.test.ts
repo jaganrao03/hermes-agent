@@ -237,6 +237,64 @@ describe('normalizeComposerEditorDom', () => {
     selection.removeAllRanges()
     editor.remove()
   })
+
+  // The phone bug: on a touch host plain Enter is a line break, and Chromium
+  // represents that break as a trailing blank block (`hello<div><br></div>`) —
+  // not the `<br>` Shift+Enter produces. The junk sweep read every trailing
+  // blank block as phantom DOM and deleted it on the next input flush, so the
+  // line the user just asked for disappeared and the caret jumped back. Verified
+  // in real Chromium: pressing Enter after "hello" leaves exactly that markup.
+  it('keeps the line break a plain Enter just inserted (caret inside the trailing block)', () => {
+    const editor = document.createElement('div')
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    editor.innerHTML = 'hello<div><br></div>'
+    document.body.append(editor)
+
+    const blank = editor.lastElementChild as HTMLElement
+    const caret = document.createRange()
+    caret.setStart(blank, 0)
+    caret.collapse(true)
+
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(caret)
+
+    normalizeComposerEditorDom(editor)
+
+    expect(editor.lastElementChild).toBe(blank)
+    expect(blank.isConnected).toBe(true)
+    expect(editor.contains(selection.getRangeAt(0).startContainer)).toBe(true)
+    expect(composerPlainText(editor)).toBe('hello\n')
+
+    selection.removeAllRanges()
+    editor.remove()
+  })
+
+  it('still drops the phantom trailing block when the caret is on the line above', () => {
+    const editor = document.createElement('div')
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    editor.innerHTML = 'hello<div><br></div>'
+    document.body.append(editor)
+
+    const text = editor.firstChild as Text
+    const caret = document.createRange()
+    caret.setStart(text, 2)
+    caret.collapse(true)
+
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(caret)
+
+    normalizeComposerEditorDom(editor)
+
+    expect(editor.querySelector(':scope > div')).toBeNull()
+    expect(composerPlainText(editor)).toBe('hello')
+
+    selection.removeAllRanges()
+    editor.remove()
+  })
 })
 
 describe('insertInlineRefsIntoEditor', () => {
@@ -501,7 +559,11 @@ describe('caret placement on a detached editor', () => {
 })
 
 describe('normalizeComposerEditorDom — caret preservation', () => {
-  it('re-establishes a caret anchored inside a removed phantom tail block', () => {
+  // A blank trailing block with the caret inside is a line the user is standing
+  // on: on a phone that is exactly what a plain Enter produces
+  // (`hi<div><br></div>`). It must survive the sweep, or the break the user just
+  // typed disappears and the caret snaps back to the end of the previous line.
+  it('keeps a trailing tail block the caret is standing on', () => {
     const editor = document.createElement('div')
     editor.dataset.slot = RICH_INPUT_SLOT
     editor.contentEditable = 'true'
@@ -526,14 +588,43 @@ describe('normalizeComposerEditorDom — caret preservation', () => {
 
     normalizeComposerEditorDom(editor)
 
-    expect(tailBlock.isConnected).toBe(false)
+    expect(tailBlock.isConnected).toBe(true)
     expect(selection.isCollapsed).toBe(true)
 
     const range = selection.getRangeAt(0)
     expect(editor.contains(range.startContainer)).toBe(true)
-    expect(range.startContainer).toBe(text)
-    expect(range.startOffset).toBe(2)
+    expect(range.startContainer).toBe(tailBlock)
 
+    editor.remove()
+  })
+
+  it('re-establishes a caret when the phantom tail block really is junk', () => {
+    const editor = document.createElement('div')
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    document.body.append(editor)
+
+    const chip = refChipElement('file', '`src/foo.ts`')
+    const tailBlock = document.createElement('div')
+
+    tailBlock.append(document.createElement('br'))
+    editor.append(chip, tailBlock)
+
+    // Caret on the chip's line, not on the junk block below it.
+    const caret = document.createRange()
+    caret.setStartAfter(chip)
+    caret.collapse(true)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(caret)
+
+    normalizeComposerEditorDom(editor)
+
+    expect(tailBlock.isConnected).toBe(false)
+    expect(editor.contains(selection.getRangeAt(0).startContainer)).toBe(true)
+    expect(composerPlainText(editor)).toBe('@file:`src/foo.ts`')
+
+    selection.removeAllRanges()
     editor.remove()
   })
 
@@ -635,5 +726,40 @@ describe('caret reveal after programmatic inserts', () => {
 
     expect(editor.scrollTop).toBe(220)
     expect(composerPlainText(editor)).toContain('said 29')
+  })
+})
+
+describe('composerPlainText — Chromium’s Enter markup', () => {
+  const editorWith = (html: string) => {
+    const editor = document.createElement('div')
+
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.innerHTML = html
+
+    return editor
+  }
+
+  // Real Chromium turns an Enter inside a contenteditable into a block:
+  // "hello" + Enter + "world" is `hello<div>world</div>`. Serializing the block's
+  // break as a trailing newline produced "helloworld" — the message lost its
+  // line break. The break belongs between the block and what precedes it.
+  it('keeps the break between a text line and the block Enter created', () => {
+    expect(composerPlainText(editorWith('hello<div>world</div>'))).toBe('hello\nworld')
+  })
+
+  it('keeps an empty line the user entered between two lines', () => {
+    expect(composerPlainText(editorWith('hello<div><br></div><div>world</div>'))).toBe('hello\n\nworld')
+  })
+
+  it('reads a trailing Enter as the line the caret sits on', () => {
+    expect(composerPlainText(editorWith('hello<div><br></div>'))).toBe('hello\n')
+  })
+
+  it('still joins multi-line paste blocks', () => {
+    expect(composerPlainText(editorWith('<div>one</div><div>two</div>'))).toBe('one\ntwo')
+  })
+
+  it('still reads Shift+Enter brs as breaks', () => {
+    expect(composerPlainText(editorWith('one<br>two'))).toBe('one\ntwo')
   })
 })

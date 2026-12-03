@@ -64,16 +64,16 @@ describe('an emptied composer reads as empty', () => {
 
   it('only treats the EDITOR\u2019s lone <br> as scaffolding, not a nested one', () => {
     // A lone <br> inside some other element is a real line break; the exemption
-    // is scoped to the editor root by its slot marker. (The block wrapper adds
-    // its own trailing newline — unchanged behavior, asserted so the exemption
-    // can't quietly widen to nested nodes.)
+    // is scoped to the editor root by its slot marker. The block contributes one
+    // boundary break and its own trailing <br> is that line's terminator (an
+    // Enter after "one" is `one\n` — the line you type on — not two breaks).
     const el = editor()
     const inner = document.createElement('div')
 
     inner.append(document.createElement('br'))
     el.append(document.createTextNode('one'), inner)
 
-    expect(composerPlainText(el)).toBe('one\n\n')
+    expect(composerPlainText(el)).toBe('one\n')
   })
 })
 

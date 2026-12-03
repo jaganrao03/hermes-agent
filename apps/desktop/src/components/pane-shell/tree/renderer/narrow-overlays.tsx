@@ -218,6 +218,104 @@ export function NarrowOverlays() {
     let start: { id: string; side: 'left' | 'right'; x: number; y: number; t: number } | null = null
     let fired = false
 
+    // Touch events, registered NON-passive: Android Chrome turns a horizontal
+    // drag it is allowed to scroll into its history swipe, cancelling the
+    // pointer stream (`pointercancel`) before the drawer has moved — which is
+    // why the pointer path alone verified in a desktop-browser test but did
+    // nothing on a real phone. `preventDefault()` on touchstart in the edge lane
+    // takes that gesture away from the browser, so the moves below always
+    // arrive. It is scoped to a single finger starting inside the lane; the rest
+    // of the page keeps passive scrolling.
+    let lane: { id: string; side: 'left' | 'right'; x: number; y: number; t: number } | null = null
+
+    const laneAt = (clientX: number): { id: string; side: 'left' | 'right' } | null => {
+      const width = window.innerWidth
+      const fromLeft = clientX <= EDGE_SWIPE_START_PX
+      const fromRight = width > 0 && clientX >= width - EDGE_SWIPE_START_PX
+
+      if (!fromLeft && !fromRight) {
+        return null
+      }
+
+      const side: 'left' | 'right' = fromLeft ? 'left' : 'right'
+      const first = collapsiblesRef.current.find(p => paneSide(p) === side)
+
+      return first ? { id: first.id, side } : null
+    }
+
+    const revealPane = (id: string) => setReveal(current => current ?? { id, pinned: true })
+
+    const onTouchStart = (event: TouchEvent) => {
+      lane = null
+
+      if (event.touches.length !== 1) {
+        return
+      }
+
+      const touch = event.touches[0]
+      const target = touch ? laneAt(touch.clientX) : null
+
+      if (!touch || !target) {
+        return
+      }
+
+      event.preventDefault()
+      lane = { ...target, x: touch.clientX, y: touch.clientY, t: Date.now() }
+    }
+
+    const onTouchMove = (event: TouchEvent) => {
+      const active = lane
+      const touch = event.touches[0]
+
+      if (!active || !touch) {
+        return
+      }
+
+      const dx = touch.clientX - active.x
+      const dy = touch.clientY - active.y
+
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > EDGE_SWIPE_TAP_SLOP_PX) {
+        lane = null
+
+        return
+      }
+
+      if (event.cancelable) {
+        event.preventDefault()
+      }
+
+      if ((active.side === 'left' ? dx : -dx) >= EDGE_SWIPE_DISTANCE_PX) {
+        lane = null
+        revealPane(active.id)
+      }
+    }
+
+    const onTouchEnd = (event: TouchEvent) => {
+      const active = lane
+      lane = null
+
+      const touch = active ? event.changedTouches[0] : undefined
+
+      if (!active || !touch) {
+        return
+      }
+
+      const fromEdge = active.side === 'left' ? active.x : window.innerWidth - active.x
+
+      const tap =
+        fromEdge <= EDGE_SWIPE_STRIP_PX &&
+        Math.hypot(touch.clientX - active.x, touch.clientY - active.y) <= EDGE_SWIPE_TAP_SLOP_PX &&
+        Date.now() - active.t <= EDGE_SWIPE_TAP_MS
+
+      if (tap) {
+        revealPane(active.id)
+      }
+    }
+
+    const onTouchCancel = () => {
+      lane = null
+    }
+
     const onPointerDown = (event: PointerEvent) => {
       // A mouse has the hover strip; only a finger or pen needs the gesture.
       if (event.pointerType === 'mouse') {
@@ -305,12 +403,20 @@ export function NarrowOverlays() {
     document.addEventListener('pointermove', onPointerMove, true)
     document.addEventListener('pointerup', onPointerUp, true)
     document.addEventListener('pointercancel', onPointerCancel, true)
+    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: false })
+    document.addEventListener('touchmove', onTouchMove, { capture: true, passive: false })
+    document.addEventListener('touchend', onTouchEnd, true)
+    document.addEventListener('touchcancel', onTouchCancel, true)
 
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('pointermove', onPointerMove, true)
       document.removeEventListener('pointerup', onPointerUp, true)
       document.removeEventListener('pointercancel', onPointerCancel, true)
+      document.removeEventListener('touchstart', onTouchStart, { capture: true })
+      document.removeEventListener('touchmove', onTouchMove, { capture: true })
+      document.removeEventListener('touchend', onTouchEnd, true)
+      document.removeEventListener('touchcancel', onTouchCancel, true)
     }
   }, [narrow, solo])
 

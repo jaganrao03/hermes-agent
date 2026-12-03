@@ -420,3 +420,78 @@ describe('narrow overlay touch reveal', () => {
     expect(queryByTestId('sessions-body')).toBeNull()
   })
 })
+
+describe('narrow overlay touch lane', () => {
+  // A real phone bug the pointer tests above cannot catch: Android Chrome claims
+  // a horizontal drag for its own history swipe and cancels the pointer stream
+  // (`pointercancel`) before the drawer moves, so the pointer-only edge gesture
+  // verified here did nothing on the device. The lane now handles touch itself
+  // and preventDefaults the start, which is what takes the gesture away from the
+  // browser.
+  const fire = (type: string, touches: [number, number][], changed?: [number, number]) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+
+    Object.defineProperty(event, 'touches', { value: touches.map(([clientX, clientY]) => ({ clientX, clientY })) })
+    Object.defineProperty(event, 'changedTouches', {
+      value: (changed ? [changed] : touches).map(([clientX, clientY]) => ({ clientX, clientY }))
+    })
+
+    return globalThis.document.dispatchEvent(event)
+  }
+
+  it('claims a touch that starts in the edge lane, then opens the drawer', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+    expect(queryByTestId('sessions-body')).toBeNull()
+
+    let claimed = true
+
+    act(() => {
+      claimed = fire('touchstart', [[48, 400]])
+      fire('touchmove', [[130, 402]])
+      fire('touchend', [], [130, 402])
+    })
+
+    // default prevented = Chrome's history swipe never gets this gesture
+    expect(claimed).toBe(false)
+    expect(queryByTestId('sessions-body')).toBeTruthy()
+    expect(globalThis.document.querySelector('[data-narrow-overlay="sessions"]')).toBeTruthy()
+  })
+
+  it('opens on a tap of the 12px strip itself', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    act(() => {
+      fire('touchstart', [[6, 400]])
+      fire('touchend', [], [6, 400])
+    })
+
+    expect(queryByTestId('sessions-body')).toBeTruthy()
+  })
+
+  it('leaves a touch that starts away from the edge to the page', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    let claimed = false
+
+    act(() => {
+      claimed = fire('touchstart', [[300, 400]])
+      fire('touchmove', [[380, 400]])
+      fire('touchend', [], [380, 400])
+    })
+
+    expect(claimed).toBe(true)
+    expect(queryByTestId('sessions-body')).toBeNull()
+  })
+
+  it('cancels the lane when the drag turns vertical (list scrolling)', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    act(() => {
+      fire('touchstart', [[48, 400]])
+      fire('touchmove', [[50, 470]])
+      fire('touchend', [], [50, 470])
+    })
+
+    expect(queryByTestId('sessions-body')).toBeNull()
+  })
+})
