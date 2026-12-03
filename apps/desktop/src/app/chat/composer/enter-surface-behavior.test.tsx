@@ -12,16 +12,19 @@ import { I18nProvider } from '@/i18n'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { mainComposerScope } from '@/store/composer'
 
-import { RICH_INPUT_SLOT } from './rich-editor'
+import { composerPlainText, RICH_INPUT_SLOT } from './rich-editor'
 import type { ChatBarState } from './types'
 
 import { ChatBar } from './index'
 
 const DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+
 const PHONE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'
+
 const TABLET_UA =
   'Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+
 const TV_UA =
   'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K GB ATV3) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
 
@@ -96,6 +99,18 @@ async function typeHello(touch: boolean, browserHosted = touch, userAgent = DESK
   await act(async () => {
     editor.focus()
     editor.textContent = 'hello'
+    // jsdom leaves no caret after a textContent write; a real browser has it
+    // right after the last character typed.
+    const caret = document.createRange()
+
+    caret.selectNodeContents(editor)
+    caret.collapse(false)
+
+    const selection = window.getSelection()!
+
+    selection.removeAllRanges()
+    selection.addRange(caret)
+
     fireEvent.input(editor)
   })
 
@@ -106,26 +121,30 @@ describe('composer Enter by surface', () => {
   it('adds a line on plain Enter in a phone browser', async () => {
     const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
 
-    let notPrevented = false
+    let notPrevented = true
 
     await act(async () => {
       notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
     })
 
-    expect(notPrevented).toBe(true)
+    // The composer inserts the break itself rather than trusting the keyboard's
+    // IME to deliver one, so the default is stopped and a newline must be there.
+    expect(notPrevented).toBe(false)
+    expect(composerPlainText(editor)).toBe('hello\n')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('adds a line on plain Enter in a tablet browser', async () => {
     const { editor, onSubmit } = await typeHello(true, true, TABLET_UA)
 
-    let notPrevented = false
+    let notPrevented = true
 
     await act(async () => {
       notPrevented = fireEvent.keyDown(editor, { key: 'Enter' })
     })
 
-    expect(notPrevented).toBe(true)
+    expect(notPrevented).toBe(false)
+    expect(composerPlainText(editor)).toBe('hello\n')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -143,7 +162,8 @@ describe('composer Enter by surface', () => {
     })
 
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
+    // The line the user opened with Enter is theirs to keep, trailing break and all.
+    expect(onSubmit.mock.calls[0]?.[0]).toBe('hello\n')
   })
 
   it('sends for Ctrl+Enter on a phone browser', async () => {
@@ -185,16 +205,14 @@ describe('composer Enter by surface', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 
-  it('leaves Shift+Enter to insert a line break in a phone browser', async () => {
+  it('inserts a line break on Shift+Enter in a phone browser', async () => {
     const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
 
-    let notPrevented = false
-
     await act(async () => {
-      notPrevented = fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true })
+      fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true })
     })
 
-    expect(notPrevented).toBe(true)
+    expect(composerPlainText(editor)).toBe('hello\n')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 

@@ -90,7 +90,9 @@ import {
   deleteChipBeforeCaret,
   deleteSelectionInEditor,
   insertComposerContentsAtCaret,
-  RICH_INPUT_SLOT
+  insertComposerLineBreak,
+  RICH_INPUT_SLOT,
+  watchForImeEnterBreak
 } from './rich-editor'
 import { useComposerScope, useComposerSurfaceId } from './scope'
 import { ComposerStatusStack } from './status-stack'
@@ -660,6 +662,23 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
+  // The keyboard's Enter already went through the IME, so nothing was stopped:
+  // make sure a line break actually arrived, and add one if it did not.
+  const supplyImeEnterBreak = () =>
+    watchForImeEnterBreak(editorRef.current, () => {
+      const editor = editorRef.current
+
+      if (!editor) {
+        return
+      }
+
+      recordUndoPoint()
+
+      if (insertComposerLineBreak(editor)) {
+        scheduleFlushEditorToDraft(editor)
+      }
+    })
+
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -681,6 +700,7 @@ export function ChatBar({
     if (composingRef.current || event.nativeEvent.isComposing) {
       if (event.key === 'Enter') {
         event.stopPropagation()
+        supplyImeEnterBreak()
       }
 
       return
@@ -706,6 +726,11 @@ export function ChatBar({
     // the message fires before the committed text is fully in the DOM.
     if (event.key === 'Enter' && event.keyCode === 229) {
       event.stopPropagation()
+      // Android routes every soft-keyboard key through the IME as 229, Enter
+      // included: the keyboard decides whether a line appears, and Gboard
+      // sometimes decides no. Stay out of its way, then top up if the line
+      // never came.
+      supplyImeEnterBreak()
 
       return
     }
@@ -977,6 +1002,21 @@ export function ChatBar({
 
     if (enterIntent === 'newline') {
       event.stopPropagation()
+
+      // A touch keyboard's Enter is routed through the IME (Chromium hands us
+      // keyCode 229, sometimes mid-composition): whether the browser inserts a
+      // block, a bare "\n" or nothing at all depends on the keyboard, and the
+      // line silently not appearing is the common outcome. Insert it ourselves.
+      // A composed Enter already returned above — the IME needs that one to
+      // commit its preedit.
+      const editor = editorRef.current
+
+      if (editor && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        recordUndoPoint()
+        insertComposerLineBreak(editor)
+        scheduleFlushEditorToDraft(editor)
+      }
 
       return
     }

@@ -617,6 +617,102 @@ export function composerPlainText(node: Node): string {
   return text
 }
 
+/**
+ * Insert one line break at the caret, the way pressing Enter does.
+ *
+ * The composer no longer leans on the browser default for this on a touch host:
+ * a phone keyboard routes Enter through the IME (Chromium reports keyCode 229),
+ * and what lands in the DOM then — a block, a bare "\n", or nothing at all —
+ * depends on the keyboard. `execCommand('insertLineBreak')` gives us Chromium's
+ * own correct break (caret, empty-line bookkeeping, undo) and is verified below
+ * so a silent no-op cannot pass for a new line. Returns whether a break landed.
+ */
+export function insertComposerLineBreak(editor: HTMLElement): boolean {
+  if (!editor.isConnected) {
+    return false
+  }
+
+  const before = (composerPlainText(editor).match(/\n/g) || []).length
+  const landed = () => (composerPlainText(editor).match(/\n/g) || []).length > before
+  const doc = editor.ownerDocument
+  const selection = doc.getSelection?.()
+  const owned = Boolean(selection && selection.rangeCount > 0 && selection.anchorNode && editor.contains(selection.anchorNode))
+
+  if (owned) {
+    try {
+      doc.execCommand('insertLineBreak')
+    } catch {
+      // jsdom and locked-down engines: fall through to the Range insert.
+    }
+  }
+
+  if (!landed()) {
+    if (owned && selection) {
+      const range = selection.getRangeAt(0)
+
+      range.deleteContents()
+
+      const br = doc.createElement('br')
+
+      range.insertNode(br)
+
+      const after = doc.createRange()
+
+      after.setStartAfter(br)
+      after.collapse(true)
+      selection.removeAllRanges()
+      selection.addRange(after)
+    } else {
+      // No caret of ours: end the text so the next keystroke lands on a new line.
+      editor.append(doc.createElement('br'))
+      placeCaretEnd(editor)
+    }
+  }
+
+  markEditorEmptiness(editor)
+
+  return landed()
+}
+
+/**
+ * Watch an Enter the IME owns — Chromium reports a phone keyboard's Enter as
+ * keyCode 229, and a composed Enter arrives with `isComposing` set, so in both
+ * cases the app cannot stop the key and must let the keyboard finish. Some
+ * keyboards then deliver nothing at all, which reads as "Enter does nothing".
+ * After the keyboard has had its say, call `onMissing` when the line count did
+ * not move, so the caller can supply the break. Bail out if the draft shrank
+ * (the message went out, or the composer was cleared) or focus left the editor.
+ */
+export function watchForImeEnterBreak(editor: HTMLElement | null, onMissing: () => void, settleMs = 150) {
+  if (!editor?.isConnected) {
+    return
+  }
+
+  const countBreaks = (text: string) => (text.match(/\n/g) || []).length
+  const before = composerPlainText(editor)
+  const breaks = countBreaks(before)
+
+  setTimeout(() => {
+    if (!editor.isConnected) {
+      return
+    }
+
+    const now = composerPlainText(editor)
+
+    if (now.length < before.length || countBreaks(now) > breaks) {
+      return
+    }
+
+    const active = editor.ownerDocument.activeElement
+
+    if (active !== editor && !editor.contains(active)) {
+      return
+    }
+
+    onMissing()
+  }, settleMs)
+}
+
 export function placeCaretEnd(element: HTMLElement) {
   // A repaint can land on an editor React has already unmounted (the chat
   // bar toggles with the thread's loading gate). Selecting into a detached
@@ -860,6 +956,18 @@ function isBlankNode(node: ChildNode | null): boolean {
   return false
 }
 
+/** The previous sibling that carries content (skipping empty text and blank
+ *  nodes), i.e. what the eye sees to the left of `node`. */
+function previousSignificantSibling(node: ChildNode): ChildNode | null {
+  let prev = node.previousSibling
+
+  while (prev && (prev.nodeType === Node.TEXT_NODE ? !(prev.textContent || '').trim() : isBlankNode(prev))) {
+    prev = prev.previousSibling
+  }
+
+  return prev
+}
+
 /**
  * The caret (or either end of an explicit selection) sits at or inside `node`,
  * or immediately after it in the editor — i.e. the line the user is on.
@@ -909,16 +1017,25 @@ export function normalizeComposerEditorDom(editor: HTMLElement) {
   }
 
   // A trailing block wrapper holding only a break/whitespace is the phantom
-  // "new line" Chromium adds after a chip on backspace — drop it.
+  // "new line" Chromium adds after a chip on backspace — drop it. Only there:
+  // a blank trailing block that follows real text is the line an Enter opened,
+  // and no sweep may delete it. Judging by the DOM (a chip next door, or nothing
+  // at all before it) rather than by the caret matters on Android, where the
+  // selection reported mid-flush is not reliable enough to protect a line with.
   const tailBlock = editor.lastChild as HTMLElement | null
 
-  if (
+  const isBlankTailBlock =
     tailBlock?.nodeType === Node.ELEMENT_NODE &&
     (tailBlock.tagName === 'DIV' || tailBlock.tagName === 'P') &&
-    isBlankNode(tailBlock) &&
-    !selectionTouchesLine(editor, tailBlock)
-  ) {
-    removeComposerJunk(editor, tailBlock)
+    isBlankNode(tailBlock)
+
+  if (isBlankTailBlock) {
+    const before = previousSignificantSibling(tailBlock as ChildNode)
+    const junkOrigin = !before || Boolean((before as HTMLElement).dataset?.refText)
+
+    if (junkOrigin && !selectionTouchesLine(editor, tailBlock as ChildNode)) {
+      removeComposerJunk(editor, tailBlock as ChildNode)
+    }
   }
 
   // Unwrap a lone block wrapper back to inline content.

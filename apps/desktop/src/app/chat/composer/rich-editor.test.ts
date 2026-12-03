@@ -9,13 +9,15 @@ import {
   composerPlainText,
   deleteSelectionInEditor,
   insertComposerContentsAtCaret,
+  insertComposerLineBreak,
   normalizeComposerEditorDom,
   placeCaretAtOffset,
   placeCaretEnd,
   refChipElement,
   renderComposerContents,
   replaceBeforeCaret,
-  RICH_INPUT_SLOT
+  RICH_INPUT_SLOT,
+  watchForImeEnterBreak
 } from './rich-editor'
 import { placeCaretAtEnd } from './test-utils'
 
@@ -271,28 +273,187 @@ describe('normalizeComposerEditorDom', () => {
     editor.remove()
   })
 
-  it('still drops the phantom trailing block when the caret is on the line above', () => {
+  // Android reports a selection mid-flush that is not reliable enough to
+  // protect a line with, so the sweep must not need one: a blank trailing block
+  // after real text is the line Enter opened, caret or no caret.
+  it('keeps a blank trailing block that follows text even with no caret in the editor', () => {
     const editor = document.createElement('div')
     editor.dataset.slot = RICH_INPUT_SLOT
     editor.contentEditable = 'true'
     editor.innerHTML = 'hello<div><br></div>'
     document.body.append(editor)
+    window.getSelection()!.removeAllRanges()
 
-    const text = editor.firstChild as Text
-    const caret = document.createRange()
-    caret.setStart(text, 2)
-    caret.collapse(true)
+    normalizeComposerEditorDom(editor)
 
-    const selection = window.getSelection()!
-    selection.removeAllRanges()
-    selection.addRange(caret)
+    expect(editor.querySelector(':scope > div')).toBeTruthy()
+    expect(composerPlainText(editor)).toBe('hello\n')
+
+    editor.remove()
+  })
+
+  it('still drops the phantom block Chromium leaves after a chip', () => {
+    const editor = document.createElement('div')
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    document.body.append(editor)
+
+    const chip = refChipElement('file', '`src/foo.ts`')
+    const block = document.createElement('div')
+
+    block.append(document.createElement('br'))
+    editor.append(document.createTextNode('hi'), chip, block)
 
     normalizeComposerEditorDom(editor)
 
     expect(editor.querySelector(':scope > div')).toBeNull()
-    expect(composerPlainText(editor)).toBe('hello')
+    expect(composerPlainText(editor)).toBe('hi@file:`src/foo.ts`')
+
+    editor.remove()
+  })
+})
+
+describe('insertComposerLineBreak', () => {
+  const mount = (html: string) => {
+    const editor = document.createElement('div')
+
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    editor.innerHTML = html
+    document.body.append(editor)
+
+    return editor
+  }
+
+  const caretAtEnd = (editor: HTMLElement) => {
+    const range = document.createRange()
+
+    range.selectNodeContents(editor)
+    range.collapse(false)
+
+    const selection = window.getSelection()!
 
     selection.removeAllRanges()
+    selection.addRange(range)
+  }
+
+  it('adds exactly one break at the caret', () => {
+    const editor = mount('hello')
+
+    caretAtEnd(editor)
+
+    expect(insertComposerLineBreak(editor)).toBe(true)
+    expect(composerPlainText(editor)).toBe('hello\n')
+    expect(editor.contains(window.getSelection()!.getRangeAt(0).startContainer)).toBe(true)
+
+    window.getSelection()!.removeAllRanges()
+    editor.remove()
+  })
+
+  it('does not stack breaks on a repeated Enter', () => {
+    const editor = mount('hello')
+
+    caretAtEnd(editor)
+    insertComposerLineBreak(editor)
+    caretAtEnd(editor)
+    insertComposerLineBreak(editor)
+
+    expect(composerPlainText(editor)).toBe('hello\n\n')
+
+    window.getSelection()!.removeAllRanges()
+    editor.remove()
+  })
+
+  it('still breaks for an editor Chromium has not focused', () => {
+    const editor = mount('hello')
+
+    window.getSelection()!.removeAllRanges()
+
+    expect(insertComposerLineBreak(editor)).toBe(true)
+    expect(composerPlainText(editor)).toBe('hello\n')
+
+    editor.remove()
+  })
+})
+
+describe('watchForImeEnterBreak', () => {
+  const mount = (html: string) => {
+    const editor = document.createElement('div')
+
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.contentEditable = 'true'
+    editor.tabIndex = 0
+    editor.innerHTML = html
+    document.body.append(editor)
+    editor.focus()
+
+    return editor
+  }
+
+  it('asks for the line when the keyboard delivered none', () => {
+    vi.useFakeTimers()
+
+    const editor = mount('hello')
+    const onMissing = vi.fn()
+
+    watchForImeEnterBreak(editor, onMissing)
+    vi.advanceTimersByTime(200)
+
+    expect(onMissing).toHaveBeenCalledTimes(1)
+
+    vi.useRealTimers()
+    editor.remove()
+  })
+
+  it('stays quiet when the keyboard did insert a break', () => {
+    vi.useFakeTimers()
+
+    const editor = mount('hello')
+    const onMissing = vi.fn()
+
+    watchForImeEnterBreak(editor, onMissing)
+    editor.innerHTML = 'hello<div><br></div>'
+    vi.advanceTimersByTime(200)
+
+    expect(onMissing).not.toHaveBeenCalled()
+
+    vi.useRealTimers()
+    editor.remove()
+  })
+
+  it('stays quiet once the draft is gone — the message was sent', () => {
+    vi.useFakeTimers()
+
+    const editor = mount('hello')
+    const onMissing = vi.fn()
+
+    watchForImeEnterBreak(editor, onMissing)
+    editor.innerHTML = ''
+    vi.advanceTimersByTime(200)
+
+    expect(onMissing).not.toHaveBeenCalled()
+
+    vi.useRealTimers()
+    editor.remove()
+  })
+
+  it('stays quiet when focus has left the composer', () => {
+    vi.useFakeTimers()
+
+    const editor = mount('hello')
+    const onMissing = vi.fn()
+    const elsewhere = document.createElement('input')
+
+    document.body.append(elsewhere)
+
+    watchForImeEnterBreak(editor, onMissing)
+    elsewhere.focus()
+    vi.advanceTimersByTime(200)
+
+    expect(onMissing).not.toHaveBeenCalled()
+
+    vi.useRealTimers()
+    elsewhere.remove()
     editor.remove()
   })
 })
