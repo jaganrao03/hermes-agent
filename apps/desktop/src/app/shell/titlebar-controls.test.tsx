@@ -246,11 +246,30 @@ describe('titlebar app-action cluster', () => {
     $narrowViewport.set(true)
     renderControls('/')
     const left = screen.getByLabelText('Window controls')
+    const sessions = within(left).getByTestId('sessions-toolbar-button')
+    expect(sessions.textContent).toContain('Sessions')
+    expect(sessions.getAttribute('aria-expanded')).toBe('false')
     expect(within(left).getByRole('button', { name: 'Show sidebar' }).getAttribute('aria-expanded')).toBe('false')
     act(() => $narrowOverlayPaneIds.set(new Set([CHAT_SIDEBAR_PANE_ID])))
     expect(within(left).getByRole('button', { name: 'Hide sidebar' }).getAttribute('aria-expanded')).toBe('true')
     act(() => $narrowOverlayPaneIds.set(new Set()))
     expect(within(left).getByRole('button', { name: 'Show sidebar' })).toBeTruthy()
+  })
+
+  it('opens the sessions overlay from the labelled phone toolbar button', () => {
+    window.document.documentElement.dataset.hermesDesktopHost = 'browser'
+    $narrowViewport.set(true)
+    const intents: unknown[] = []
+    const listener = (event: Event) => intents.push((event as CustomEvent).detail)
+    window.addEventListener(PANE_TOGGLE_REVEAL_EVENT, listener)
+
+    try {
+      renderControls('/')
+      fireEvent.click(screen.getByTestId('sessions-toolbar-button'))
+      expect(intents).toEqual([{ id: CHAT_SIDEBAR_PANE_ID, mode: 'open' }])
+    } finally {
+      window.removeEventListener(PANE_TOGGLE_REVEAL_EVENT, listener)
+    }
   })
 
   it('explicitly closes a visible overlay rather than pinning a hover reveal', () => {

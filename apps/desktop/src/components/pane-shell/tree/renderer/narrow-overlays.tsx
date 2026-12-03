@@ -55,12 +55,18 @@ const paneSide = (c: Contribution) => (paneChrome(c).placement === 'left' ? 'lef
 
 // Touch reveal. A finger has no hover (the edge strip below answers
 // onMouseEnter only) and no ⌘B, so without this a phone cannot open the overlay
-// by gesture at all. A swipe that STARTS in the first 24px of either edge
+// by gesture at all. A swipe that STARTS in the first 64px of either edge
 // reveals that side's first collapsible, pinned — the same pane the titlebar's
-// Show sidebar opens. Only a horizontal drag counts, so the session list's own
-// vertical scrolling is never stolen; a tap needs the 6px strip itself.
-const EDGE_SWIPE_START_PX = 24
-const EDGE_SWIPE_STRIP_PX = 6
+// Sessions button opens. Only a horizontal drag counts, so the session list's
+// own vertical scrolling is never stolen; a tap needs the 12px strip itself.
+//
+// 64px deliberately reaches past the region Android reserves for its own back
+// gesture: a touch that begins on the OS strip never reaches the page at all,
+// so the usable lane must start just outside it. The strip is also the
+// generous landing target for a tap, and the labelled Sessions toolbar button
+// remains the no-gesture path.
+const EDGE_SWIPE_START_PX = 64
+const EDGE_SWIPE_STRIP_PX = 12
 const EDGE_SWIPE_DISTANCE_PX = 48
 const EDGE_SWIPE_TAP_MS = 300
 const EDGE_SWIPE_TAP_SLOP_PX = 8
@@ -383,10 +389,15 @@ export function NarrowOverlays() {
           }}
         />
       )}
-      {/* Hover-intent strips on each edge that has a collapsed pane. */}
+      {/* Hover-intent strips on each edge that has a collapsed pane. The wider
+          touch target is also the no-gesture tap landing (see EDGE_SWIPE_*). */}
       {sides.map(side => (
         <div
-          className={cn('absolute inset-y-0 z-30 w-1.5', side === 'left' ? 'left-0' : 'right-0')}
+          className={cn(
+            'absolute inset-y-0 z-30 w-3 touch-none',
+            side === 'left' ? 'left-0' : 'right-0'
+          )}
+          data-edge-swipe-strip={side}
           key={side}
           onMouseEnter={() => {
             const first = collapsibles.find(p => sideOf(p) === side)

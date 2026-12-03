@@ -49,7 +49,13 @@ import { TitlebarIcon } from './titlebar-icon'
 
 export interface TitlebarTool extends Tiered {
   id: string
+  /** Human-readable name for the tooltip / aria-label. */
   label: string
+  /** Optional visible text beside the glyph. A phone has no hover, so a
+   *  bare icon is not discoverable; only the explicitly labelled tools use it. */
+  visibleLabel?: string
+  /** Stable DOM handle for the browser probes and focused tests. */
+  testId?: string
   active?: boolean
   expanded?: boolean
   className?: string
@@ -155,7 +161,7 @@ interface SidebarEdge {
  * or close: a visible hover reveal is not pinned, and a generic toggle would pin it rather than
  * perform the labelled Hide. A narrow native window keeps the docked toggles, which already route
  * through the overlay's toggle. */
-function useSidebarEdges(): { left: SidebarEdge; right: SidebarEdge } {
+function useSidebarEdges(): { browserOverlay: boolean; left: SidebarEdge; right: SidebarEdge } {
   const fileBrowserOpen = useStore($fileBrowserOpen)
   const leftSideOpen = useStore($leftSideOpen)
   const narrow = useStore($narrowViewport)
@@ -178,6 +184,7 @@ function useSidebarEdges(): { left: SidebarEdge; right: SidebarEdge } {
   }
 
   return {
+    browserOverlay: overlayChrome,
     left: edge(CHAT_SIDEBAR_PANE_ID, leftSideOpen, toggleLeftSide),
     right: edge(rightOverlayId, fileBrowserOpen, toggleRightSide)
   }
@@ -211,9 +218,14 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
   // from the live tree (see toggleLeftSide / toggleRightSide) — the browser
   // column, the sessions column, whatever is physically left / right. Never an
   // active highlight — plain show/hide affordances.
-  const { left: leftEdge, right: rightEdge } = useSidebarEdges()
+  const { browserOverlay, left: leftEdge, right: rightEdge } = useSidebarEdges()
   const leftLabel = leftEdge.open ? t.titlebar.hideSidebar : t.titlebar.showSidebar
   const rightLabel = rightEdge.open ? t.titlebar.hideRightSidebar : t.titlebar.showRightSidebar
+
+  const openSessions = () => {
+    triggerHaptic('tap')
+    leftEdge.toggle()
+  }
 
   const sidebarTool: TitlebarTool = {
     ...TITLEBAR_FIXED_TOOLS.sidebar,
@@ -223,10 +235,22 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
     id: 'sidebar',
     expanded: leftEdge.expanded,
     label: `${leftLabel}${panesFlipped ? '' : unreadHint}`,
-    onSelect: () => {
-      triggerHaptic('tap')
-      leftEdge.toggle()
-    }
+    onSelect: openSessions
+  }
+
+  // A browser-hosted phone/tablet has no hover and no keybind, so a bare glyph
+  // is not a discoverable way back to the session list. Keep the same action,
+  // but give it a visible "Sessions" wordmark in that host. The sidebar icon
+  // remains the desktop/native form.
+  const sessionsTool: TitlebarTool = {
+    ...sidebarTool,
+    className: 'w-auto gap-1.5 px-2',
+    id: 'sessions-toolbar',
+    label: `${leftLabel}${panesFlipped ? '' : unreadHint}`,
+    onSelect: openSessions,
+    testId: 'sessions-toolbar-button',
+    tour: 'sessions-toolbar',
+    visibleLabel: t.sidebar.sessions
   }
 
   const flipTool: TitlebarTool = {
@@ -357,7 +381,7 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
   }
 
   const visibleLeftTools = (
-    appActionsSide === 'left' ? [sidebarTool, ...systemTools, ...leftTools] : [sidebarTool, ...leftTools]
+    appActionsSide === 'left' ? [browserOverlay ? sessionsTool : sidebarTool, ...systemTools, ...leftTools] : [browserOverlay ? sessionsTool : sidebarTool, ...leftTools]
   ).filter(visibleTool)
 
   const visibleSystemTools = appActionsSide === 'right' ? systemTools.filter(visibleTool) : []
@@ -409,7 +433,19 @@ function TitlebarToolButton({ navigate, tool }: { navigate: ReturnType<typeof us
   // Titlebar actions never show an active background — state reads from the
   // icon itself (e.g. the mute/unmute glyph). aria-pressed still carries it
   // for a11y.
-  const className = cn(titlebarButtonClass, 'bg-transparent select-none', tool.className)
+  const className = cn(
+    titlebarButtonClass,
+    'bg-transparent select-none',
+    tool.visibleLabel && 'w-auto gap-1.5 px-2',
+    tool.className
+  )
+
+  const content = (
+    <>
+      {withCountBadge(tool.icon, tool.badge)}
+      {tool.visibleLabel ? <span className="text-xs font-medium whitespace-nowrap">{tool.visibleLabel}</span> : null}
+    </>
+  )
 
   const tooltipLabel = tool.actionId ? (
     <TipKeybindLabel actionId={tool.actionId} text={tool.title ?? tool.label} />
@@ -423,13 +459,14 @@ function TitlebarToolButton({ navigate, tool }: { navigate: ReturnType<typeof us
         <Button asChild className={className} size="icon-titlebar" variant="ghost">
           <a
             aria-label={tool.label}
+            data-testid={tool.testId}
             data-tour={tool.tour}
             href={tool.href}
             onPointerDown={event => event.stopPropagation()}
             rel="noreferrer"
             target="_blank"
           >
-            {withCountBadge(tool.icon, tool.badge)}
+            {content}
           </a>
         </Button>
       </Tip>
@@ -443,6 +480,7 @@ function TitlebarToolButton({ navigate, tool }: { navigate: ReturnType<typeof us
         aria-label={tool.label}
         aria-pressed={tool.active ?? undefined}
         className={className}
+        data-testid={tool.testId}
         data-tour={tool.tour}
         disabled={tool.disabled}
         onClick={event => {
@@ -461,7 +499,7 @@ function TitlebarToolButton({ navigate, tool }: { navigate: ReturnType<typeof us
         type="button"
         variant="ghost"
       >
-        {withCountBadge(tool.icon, tool.badge)}
+        {content}
       </Button>
     </Tip>
   )

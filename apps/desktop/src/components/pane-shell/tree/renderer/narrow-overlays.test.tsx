@@ -366,6 +366,20 @@ describe('narrow overlay touch reveal', () => {
     expect(globalThis.document.querySelector('[data-narrow-overlay="sessions"]')).toBeTruthy()
   })
 
+  it('reveals the sessions sidebar from the widened edge lane, past Android’s back strip', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+    expect(queryByTestId('sessions-body')).toBeNull()
+
+    gesture([
+      [48, 400],
+      [80, 402],
+      [120, 404]
+    ])
+
+    expect(queryByTestId('sessions-body')).toBeTruthy()
+    expect(globalThis.document.querySelector('[data-narrow-overlay="sessions"]')).toBeTruthy()
+  })
+
   it('leaves the overlay shut when the drag from the edge is vertical (list scrolling)', () => {
     const { queryByTestId } = render(<NarrowOverlays />)
 
