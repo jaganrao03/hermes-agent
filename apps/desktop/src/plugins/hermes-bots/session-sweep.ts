@@ -19,6 +19,8 @@ import type { GroupMember, RosterRow } from './types'
 /** The slice of the plugin context the scheduler needs to park its timer. */
 interface HideSweepContext {
   onDispose?: (fn: () => void) => void
+  /** Delay before a scheduled sweep starts. Tests pass 0 to run it inline. */
+  startDelayMs?: number
 }
 
 /** One-time reconciliation: Bot Mode sessions are always hidden, but rooms
@@ -37,6 +39,10 @@ export function startHideSweepScheduler(ctx: HideSweepContext) {
   let inflight: Promise<unknown> | null = null
   let pending = false
   let disposed = false
+  /** Per (connection, profile) last clean sweep — lives with the scheduler so
+   *  a fresh plugin load starts clean and tests never share it. */
+  const sweptAt = new Map<string, number>()
+  const startDelayMs = ctx.startDelayMs ?? SWEEP_START_DELAY_MS
 
   const run = () => {
     timer = null
@@ -52,7 +58,7 @@ export function startHideSweepScheduler(ctx: HideSweepContext) {
     }
 
     inflight = Promise.resolve()
-      .then(() => hideOwnedBotSessions())
+      .then(() => hideOwnedBotSessions(sweptAt))
       .catch(() => undefined)
       .finally(() => {
         inflight = null
@@ -74,7 +80,11 @@ export function startHideSweepScheduler(ctx: HideSweepContext) {
         clearTimeout(timer)
       }
 
-      timer = setTimeout(run, 0)
+      // Reconciliation is bookkeeping — it must not race the paint it is
+      // cleaning up after. Plugin load and every reconnect land here while
+      // Bot Mode is rendering its first frame, so the sweep waits out the
+      // interaction window instead of queueing profile reads behind it.
+      timer = setTimeout(run, startDelayMs)
     } catch {
       run()
     }
@@ -113,7 +123,7 @@ interface RoomSessionEntry {
   owner: RosterRow
 }
 
-function hideOwnedBotSessions() {
+function hideOwnedBotSessions(sweptAt?: Map<string, number>) {
   // `.filter(Boolean)` doesn't narrow away the nulls the map returns, so the
   // element type is restated here rather than at every read below.
   const roomEntries = Object.entries($groupChats.get()).flatMap(([group, room]) =>
@@ -177,7 +187,7 @@ function hideOwnedBotSessions() {
     )
   )
 
-  return Promise.all([known, sweepBotProfileSessions().catch(() => undefined)])
+  return Promise.all([known, sweepBotProfileSessions(undefined, sweptAt).catch(() => undefined)])
 }
 
 /** A 404 from the persisted-session endpoint is an authoritative absence.
@@ -246,6 +256,15 @@ function hidePersistedBotSession(bot: RosterRow, sessionId: string, profileOverr
 // user gave it and is never touched.
 const BOT_MODE_SWEEP_TITLES = new Set(['Bot Chat', 'Agent Inbox'])
 const BOT_MODE_SWEEP_MIN_AGE_SECONDS = 5 * 60
+/** How many profiles' session lists may be in flight at once. */
+const SWEEP_PROFILE_CONCURRENCY = 3
+/** Delay before a scheduled sweep starts, so it lands after Bot Mode's first
+ *  paint instead of competing with it. */
+const SWEEP_START_DELAY_MS = 2000
+/** A profile swept cleanly this recently is skipped: reconciliation, not a
+ *  live read, so a flapping connection must not re-read the whole roster.
+ *  Equal to the candidate grace period, so no hide is ever delayed by it. */
+const SWEEP_PROFILE_COOLDOWN_MS = BOT_MODE_SWEEP_MIN_AGE_SECONDS * 1000
 
 function isBotModeSweepTitle(title: null | string | undefined) {
   const t = String(title || '').trim()
@@ -297,7 +316,7 @@ interface ProfilesListResult {
  *  Reads and writes go through the owning source's primary REST backend, which
  *  opens persisted state directly and never starts an inactive profile backend.
  *  Feature-detected + fire-and-forget: older Desktop hosts defer the sweep. */
-async function sweepBotProfileSessions(nowSeconds = Date.now() / 1000) {
+async function sweepBotProfileSessions(nowSeconds = Date.now() / 1000, sweptAt?: Map<string, number>) {
   if (typeof host.listPersistedSessions !== 'function' || typeof host.setPersistedSessionHidden !== 'function') {
     return
   }
@@ -321,31 +340,49 @@ async function sweepBotProfileSessions(nowSeconds = Date.now() / 1000) {
     }
   }
 
+  const targets = roster
+    .map((bot: RosterRow) => ({ bot, name: String(bot?.name || '').trim() }))
+    .filter(target => target.name)
+
+  // Bounded fan-out, not Promise.all: the roster is every profile the user
+  // has, and one session.list per profile all at once lands on the same
+  // gateway that is rendering the roster. Three at a time keeps the peak
+  // request count flat and finishes the whole sweep sooner than a queued
+  // burst does.
+  let next = 0
   await Promise.all(
-    roster.map(async (bot: RosterRow) => {
-      const name = String(bot?.name || '').trim()
-
-      if (!name) {
-        return
-      }
-
-      try {
+    Array.from({ length: Math.min(SWEEP_PROFILE_CONCURRENCY, targets.length) }, async () => {
+      while (next < targets.length) {
+        const { bot, name } = targets[next++]
         const route = botConnectionRoute(bot)
         const profile = backendTargetProfile(route, name)
+        const key = `${route?.connectionId ?? ''}::${profile}`
+        const swept = sweptAt?.get(key)
 
-        const res = await host.listPersistedSessions(route, {
-          profile,
-          limit: PROFILE_SESSION_LIST_LIMIT
-        })
+        // Reconciled moments ago: a reconnect storm must not re-read every
+        // profile. Nothing can be skipped that matters — a row is only a
+        // candidate once it is BOT_MODE_SWEEP_MIN_AGE_SECONDS old, which is
+        // exactly this cooldown.
+        if (swept !== undefined && Date.now() - swept < SWEEP_PROFILE_COOLDOWN_MS) {
+          continue
+        }
 
-        const rows = Array.isArray(res?.sessions) ? res.sessions : []
-        await Promise.all(
-          rows
-            .filter(row => isBotModeSweepCandidate(row, nowSeconds))
-            .map(row => Promise.resolve(hidePersistedBotSession(bot, row.id, profile)).catch(() => undefined))
-        )
-      } catch {
-        /* older gateway / unreachable source — leave this profile alone */
+        try {
+          const res = await host.listPersistedSessions(route, {
+            profile,
+            limit: PROFILE_SESSION_LIST_LIMIT
+          })
+
+          const rows = Array.isArray(res?.sessions) ? res.sessions : []
+          await Promise.all(
+            rows
+              .filter(row => isBotModeSweepCandidate(row, nowSeconds))
+              .map(row => Promise.resolve(hidePersistedBotSession(bot, row.id, profile)).catch(() => undefined))
+          )
+          sweptAt?.set(key, Date.now())
+        } catch {
+          /* older gateway / unreachable source — leave this profile alone */
+        }
       }
     })
   )

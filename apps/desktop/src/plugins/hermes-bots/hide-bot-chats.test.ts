@@ -92,7 +92,9 @@ function hiddenCalls() {
 async function runSweep() {
   const { startHideSweepScheduler } = await import('./session-sweep')
 
-  startHideSweepScheduler({})
+  // startDelayMs: 0 — the production scheduler waits out Bot Mode's first
+  // paint; this test drives the sweep directly and owns the timing.
+  startHideSweepScheduler({ startDelayMs: 0 })
 
   for (let turn = 0; turn < 3; turn += 1) {
     await new Promise(resolve => setTimeout(resolve, 0))
