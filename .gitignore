@@ -99,6 +99,7 @@ apps/desktop/dist-webapp/
 # build-webapp.mjs archives the previous product here on every run; without this
 # the tree stays permanently dirty, which the updater refuses to act on.
 .dist-webapp-previous-*
+.dist-webapp-pruned-*
 
 # tsc-emitted artifacts (a stray `tsc -b` compiles into src/, and vite then
 # resolves the stale .js OVER the .tsx — never track these)
