@@ -202,7 +202,8 @@ test('phone swipe diagnostic', async () => {
     report.vvBefore = await vvInfo()
 
     if (process.env.INJECT_CSS) {await page.addStyleTag({ content: process.env.INJECT_CSS })}
-    const attempts: unknown[] = []
+    // One row per gesture: the swipe attempts carry startX, the others carry step.
+    const attempts: Array<{ startX?: number; reveals?: string; step?: string } & Record<string, unknown>> = []
     // The probe's order: toggle tap -> Escape, THEN swipes.
     const toggle = process.env.SWIPE_ONLY ? page.locator('#nope') : page.locator('[aria-label*="sidebar" i], [aria-label*="sessions" i]').first()
 

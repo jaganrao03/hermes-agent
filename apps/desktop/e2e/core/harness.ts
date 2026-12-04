@@ -536,8 +536,8 @@ export function composer(page: Page) {
 }
 
 /** Composer mounted, no full-viewport overlay above it, window visible. */
-export async function waitForInteractive(app: ElectronApplication, page: Page, timeout = 180_000): Promise<void> {
-  try {
+/** Renderer-side readiness on its own: composer mounted, nothing full-viewport fixed over it. */
+export async function waitForPageInteractive(page: Page, timeout = 180_000): Promise<void> {
     await expect(composer(page)).toBeVisible({ timeout })
     await page.waitForFunction(
       () => {
@@ -567,6 +567,11 @@ export async function waitForInteractive(app: ElectronApplication, page: Page, t
       undefined,
       { timeout, polling: 250 }
     )
+}
+
+export async function waitForInteractive(app: ElectronApplication, page: Page, timeout = 180_000): Promise<void> {
+  try {
+    await waitForPageInteractive(page, timeout)
   } catch (error) {
     const blocker = await page
       .evaluate(() => {
