@@ -227,3 +227,66 @@ describe('composer Enter by surface', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toBe('hello')
   })
 })
+
+// Android Chrome announces the edit before making it, and on a soft keyboard
+// that announcement is sometimes the ONLY event the composer gets — the IME
+// swallows the keydown entirely or reports it as keyCode 229. Emulate the phone
+// side of that contract: a beforeinput with no keydown in front of it.
+describe('composer Enter as an Android beforeinput', () => {
+  const fireBeforeInput = (editor: HTMLElement, inputType: string) =>
+    fireEvent(editor, new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType }))
+
+  it('inserts a newline from insertParagraph', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
+
+    await act(async () => {
+      fireBeforeInput(editor, 'insertParagraph')
+    })
+
+    expect(composerPlainText(editor)).toBe('hello\n')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('inserts a newline from insertLineBreak', async () => {
+    const { editor, onSubmit } = await typeHello(true, true, PHONE_UA)
+
+    await act(async () => {
+      fireBeforeInput(editor, 'insertLineBreak')
+    })
+
+    expect(composerPlainText(editor)).toBe('hello\n')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('does not add a second line when the keydown already made one', async () => {
+    const { editor } = await typeHello(true, true, PHONE_UA)
+
+    // A keydown the composer handled itself stops the default, so the engine
+    // never fires beforeinput for it — but a duplication guard still matters.
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+
+    await act(async () => {
+      fireBeforeInput(editor, 'insertParagraph')
+    })
+
+    expect(composerPlainText(editor)).toBe('hello\n')
+  })
+
+  it('leaves a desktop browser to its own editing pipeline', async () => {
+    const { editor, onSubmit } = await typeHello(false, true, DESKTOP_UA)
+
+    let notPrevented = true
+
+    await act(async () => {
+      notPrevented = fireBeforeInput(editor, 'insertParagraph')
+    })
+
+    // Desktop Enter is Enter-to-send; the break arrives from Shift+Enter through
+    // the keydown path, so the engine keeps this one.
+    expect(notPrevented).toBe(true)
+    expect(composerPlainText(editor)).toBe('hello')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})

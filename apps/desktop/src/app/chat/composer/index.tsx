@@ -39,6 +39,7 @@ import { useTheme } from '@/themes'
 import { AttachmentList } from './attachments'
 import { deriveBusySubmitState } from './busy-submit-state'
 import { ComposerDockGlow, QueuedEditBanner } from './chat-bar-parts'
+import { describeComposerInput, describeComposerKeyDown, noteComposerKeyEvent } from './composer-input-log'
 import {
   acceptsTriggerCompletion,
   COMPOSER_FADE_BACKGROUND,
@@ -64,6 +65,7 @@ import { useComposerDraft } from './hooks/use-composer-draft'
 import { useComposerDrop } from './hooks/use-composer-drop'
 import { useComposerEscCancel } from './hooks/use-composer-esc-cancel'
 import { useComposerMetrics } from './hooks/use-composer-metrics'
+import { useComposerNativeBeforeInput } from './hooks/use-composer-native-before-input'
 import { useComposerPlaceholder } from './hooks/use-composer-placeholder'
 import { useComposerPopout } from './hooks/use-composer-popout'
 import { useComposerQueue } from './hooks/use-composer-queue'
@@ -87,6 +89,7 @@ import { renderComposerQueueSlot, useComposerQueueScopeKey } from './queue-slot'
 import { RestoredDraftNotice } from './restored-draft-notice'
 import {
   beginComposerComposition,
+  composerPlainText,
   deleteChipBeforeCaret,
   deleteSelectionInEditor,
   insertComposerContentsAtCaret,
@@ -251,6 +254,7 @@ export function ChatBar({
   // engine writes it — an explicit shared handle, not a back-reference.
   const queueEditRef = useRef<QueueEditState | null>(null)
   const composingRef = useRef(false) // true during IME composition (CJK input)
+  const ownBreakAtRef = useRef(0) // when the composer inserted the last line break itself
   // The blur-close timer must not outlive the composer: an unmounted editor's
   // deferred closeTrigger() would setState after teardown (vitest reported it as
   // an unhandled "window is not defined" from paste-url-is-text.test.tsx).
@@ -525,7 +529,27 @@ export function ChatBar({
     []
   )
 
+  // React's onBeforeInput is a keypress polyfill and never sees the native
+  // `beforeinput`, which is the one event an Android soft-keyboard Enter is
+  // guaranteed to produce. Watch it natively and take the break from it.
+  useComposerNativeBeforeInput({
+    getEditor: () => editorRef.current,
+    isComposing: () => composingRef.current,
+    wantsLineBreak: () => isHandheldBrowser(),
+    justClaimedBreak: () => performance.now() - ownBreakAtRef.current < 50,
+    onLineBreak: editor => {
+      recordUndoPoint()
+
+      if (insertComposerLineBreak(editor)) {
+        ownBreakAtRef.current = performance.now()
+        scheduleFlushEditorToDraft(editor)
+      }
+    }
+  })
+
   const handleEditorInput = (event: FormEvent<HTMLDivElement>) => {
+    noteComposerKeyEvent(describeComposerInput(composerPlainText(event.currentTarget)))
+
     // During IME composition the DOM contains uncommitted preedit text
     // mixed with real content.  Skip state writes — compositionend flushes
     // the finalized text (see onCompositionEnd).
@@ -680,6 +704,8 @@ export function ChatBar({
     })
 
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    noteComposerKeyEvent(describeComposerKeyDown(event.nativeEvent))
+
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
     // programmatic DOM swap mid-preedit abort the composition without the
@@ -1014,8 +1040,11 @@ export function ChatBar({
       if (editor && !event.nativeEvent.isComposing) {
         event.preventDefault()
         recordUndoPoint()
-        insertComposerLineBreak(editor)
-        scheduleFlushEditorToDraft(editor)
+
+        if (insertComposerLineBreak(editor)) {
+          ownBreakAtRef.current = performance.now()
+          scheduleFlushEditorToDraft(editor)
+        }
       }
 
       return
