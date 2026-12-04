@@ -995,6 +995,16 @@ html[data-hermes-desktop-host='browser']
   will-change: transform;
 }
 
+/* Long transcripts are bounded at TRANSCRIPT_WINDOW_BUDGET (1200 messages) but
+   every turn pair is still laid out and painted, on-screen or not. Skip both for
+   offscreen turns; `auto` intrinsic size remembers the last measured height, so
+   the scrollbar and scrollIntoView stay close to right after first paint.
+   Precedent: the file-tree rows in master-detail.tsx. */
+[data-slot='aui_turn-pair'] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 [data-narrow-overlay][data-narrow-overlay-side='left'] {
   transform: translate3d(calc((var(--drawer-drag, 1) - 1) * 100%), 0, 0);
 }
