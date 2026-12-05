@@ -227,9 +227,17 @@ it('carries each install channel from Python publication checks into the source 
     ).trim()
   }
 
+  // The check child inherits this process's env, and its Hermes root is derived from
+  // HOME: a sandbox created under ~/.hermes (a TMPDIR pointed there) would resolve to the
+  // developer's real install, whose profiles hold runtime ledgers — the downgrade guard
+  // then holds every offer and no channel ever looks available. A throwaway HOME keeps
+  // the root inside the fixture wherever TMPDIR points.
+  const hostHome: string | undefined = process.env.HOME
+
   try {
     fs.mkdirSync(origin)
     fs.mkdirSync(home)
+    process.env.HOME = temporary
     git(['init', '-b', 'upstream-build'])
     const commits: string[] = []
 
@@ -480,6 +488,12 @@ if not getattr(urllib.request, '_hermes_loopback', False):
     // GitHub or artifact request, so a WAF that 403s the record can't stop the update.
     expect(requests.slice(count)).toEqual([])
   } finally {
+    if (hostHome === undefined) {
+      delete process.env.HOME
+    } else {
+      process.env.HOME = hostHome
+    }
+
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     server.closeAllConnections()

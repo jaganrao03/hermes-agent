@@ -111,10 +111,12 @@ test('phone Enter inserts a line, not a send', async () => {
       hasTouch: true,
       userAgent: ANDROID_UA
     })
+
     const page = await ctx.newPage()
 
     await page.goto(webappLaunchLink(sandbox))
     await expect(composer(page)).toBeVisible({ timeout: 240_000 })
+
     await waitForPageInteractive(page)
 
     await composer(page).click()
