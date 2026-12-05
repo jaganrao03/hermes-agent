@@ -103,3 +103,31 @@ xvfb-run -a pnpm exec playwright test -c e2e/core/playwright.config.ts
 
 `HERMES_E2E_CORE_ROOT` picks the sandbox parent dir (default: OS tmpdir);
 `HERMES_E2E_CORE_KEEP=1` keeps sandboxes for post-mortem.
+
+### When Playwright's own Chromium is not installed
+
+The suite launches Playwright's bundled Chromium, which `pnpm install` does not
+always fetch. Point it at any Chromium-family binary instead of downloading one:
+
+```sh
+HERMES_E2E_CHROMIUM=/usr/bin/chromium pnpm exec playwright test -c e2e/core/playwright.config.ts
+```
+
+The `phone-*.spec.ts` files drive the **built** webapp at a phone viewport with a
+handset UA precisely because a desktop engine and a real soft keyboard differ.
+`phone-composer-enter.spec.ts` asserts that Enter opens a line instead of sending
+and that Enter during a live IME composition does the same.
+
+### Reading what a phone's keyboard actually sent
+
+Add `?debugkeys=1` to the app URL **after** signing in (reload the tab with it),
+and the composer paints a live log of `keydown` / native `beforeinput` / `input`
+lines, persisted in `localStorage` so a login redirect does not lose it. A flag
+carried on the first, unauthenticated request dies in that redirect. This is the
+fastest way to see what a handset's IME really emits:
+
+```
+kd key=Enter code=Enter kc=13 comp=0
+bi type=insertLineBreak
+in text=hello\n\n
+```

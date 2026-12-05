@@ -42,9 +42,12 @@ async function ping(port: number, token: string): Promise<unknown> {
 
   try {
     return await new Promise<unknown>((resolve: (value: unknown) => void, reject: (error: Error) => void): void => {
+      // A cold source backend answers its first RPC only after the whole python
+      // import graph is warm; on a loaded machine that passed 15s and the test
+      // reported "RPC timed out" with the backend healthy and listening.
       const timer: NodeJS.Timeout = setTimeout((): void => {
         reject(new Error('RPC timed out'))
-      }, 15_000)
+      }, 60_000)
 
       socket.once('error', (error: Error): void => {
         clearTimeout(timer)
