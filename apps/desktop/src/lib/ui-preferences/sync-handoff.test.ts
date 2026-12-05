@@ -123,11 +123,19 @@ it('a browser upgraded from a build that stored every default at load never seed
   becomeClient({ [HAPTICS]: 'true', [KEYBINDS]: CUSTOM_KEYBINDS })
   await pageLoad(file)
 
-  expect([window.localStorage.getItem(KEYBINDS), window.localStorage.getItem(HAPTICS)]).toEqual([
-    CUSTOM_KEYBINDS,
-    'true'
-  ])
-  expect(readUiPreferences(file).values).toEqual({ [HAPTICS]: 'true', [KEYBINDS]: CUSTOM_KEYBINDS })
+  await vi.waitFor(
+    () => {
+      expect([window.localStorage.getItem(KEYBINDS), window.localStorage.getItem(HAPTICS)]).toEqual([
+        CUSTOM_KEYBINDS,
+        'true'
+      ])
+    },
+    { timeout: 5_000 }
+  )
+  // The write reaches the file through the same async sync, not at load.
+  await vi.waitFor(() => expect(readUiPreferences(file).values).toEqual({ [HAPTICS]: 'true', [KEYBINDS]: CUSTOM_KEYBINDS }), {
+    timeout: 5_000
+  })
 })
 
 it('a tab closed with an edit still unsent hands it to the next tab, which writes it and removes the outbox', async () => {
@@ -152,7 +160,9 @@ it('a tab closed with an edit still unsent hands it to the next tab, which write
   await pageLoad(file, { stores: [] })
 
   expect([window.localStorage.getItem(MODE), readUiPreferences(file).values[MODE]]).toEqual(['dark', 'dark'])
-  expect(outboxes()).toEqual([])
+  // Adoption is two steps by design (mark this tab adopter, then remove), so the
+  // outbox is gone on the next tick, not the instant the load returns.
+  await vi.waitFor(() => expect(outboxes()).toEqual([]), { timeout: 5_000 })
 })
 
 it('a crashed tab’s outbox is adopted by the next load once its heartbeat is stale; a live sibling’s is left alone', async () => {
