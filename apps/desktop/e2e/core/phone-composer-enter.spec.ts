@@ -200,11 +200,18 @@ test('phone Enter inserts a line, not a send', async () => {
 test('the diagnostics overlay shows what the keyboard sent', async () => {
   test.setTimeout(600_000)
 
-  const { page, close } = await openPhone('phone-keylog', 'debugkeys=1')
+  const { page, close } = await openPhone('phone-keylog')
 
   try {
-    // The overlay is what Jagan is asked to read off the phone, so it has to exist,
-    // survive the login redirect (it is localStorage-backed), and carry the events.
+    // The overlay is what a phone is asked to read back, so verify the way it is
+    // actually reached: sign in, then reload with the flag. A flag carried on the
+    // first, unauthenticated request is lost by the login redirect.
+    const flagged = new URL(page.url())
+
+    flagged.searchParams.set('debugkeys', '1')
+    await page.goto(flagged.toString())
+    await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
     await composer(page).click()
     await page.keyboard.type('hi')
     await pressEnter(page)
