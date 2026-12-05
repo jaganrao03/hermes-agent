@@ -76,10 +76,12 @@ async function loadModules() {
 // every test, and charging that one-time cost to whichever test happens to run
 // first makes it time out under a loaded runner: the cold transform alone took
 // past 60s while the full UI project (1600 files) was transforming alongside it,
-// then ran in a few seconds on its own. The budget covers contention, not work.
+// then ran in a few seconds on its own. The budget covers contention, not work,
+// so it comes from the project's hookTimeout rather than a local number: a local
+// one is what aborted this file at 60s in the first place.
 beforeAll(async () => {
   await loadModules()
-}, 180_000)
+})
 
 beforeEach(() => {
   vi.clearAllMocks()

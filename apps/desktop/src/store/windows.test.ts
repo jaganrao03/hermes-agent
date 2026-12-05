@@ -103,7 +103,7 @@ describe('openSessionInNewWindow', () => {
     expect(open).toHaveBeenCalledWith('orphan-not-listed-yet', { profile: 'work', connectionId: null, watch: true })
     expect(notifyError).not.toHaveBeenCalled()
     // The owner resolver's lazy import is the heavy session-actions module.
-  }, 60_000)
+  })
 
   it('notifies on an ok:false result', async () => {
     installBridge(vi.fn().mockResolvedValue({ ok: false, error: 'invalid-session-id' }))

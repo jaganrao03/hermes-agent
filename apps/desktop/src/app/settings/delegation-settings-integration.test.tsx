@@ -55,7 +55,7 @@ beforeAll(async () => {
   Element.prototype.hasPointerCapture = vi.fn(() => false)
   Element.prototype.releasePointerCapture = vi.fn()
   ;({ ConfigSettings } = await import('./config-settings'))
-}, 60_000)
+})
 beforeEach(() => {
   requests.length = 0
   saves.length = 0

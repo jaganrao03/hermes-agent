@@ -67,7 +67,7 @@ let ConfigSettings: typeof ConfigSettingsType
 
 beforeAll(async () => {
   ;({ ConfigSettings } = await import('./config-settings'))
-}, 60_000)
+})
 
 beforeEach(() => {
   scopeProfileMock.set('default')

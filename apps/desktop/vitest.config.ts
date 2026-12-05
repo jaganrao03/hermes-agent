@@ -23,12 +23,14 @@ const reactUi: TestProjectConfiguration = {
     // same cold cost when a beforeEach does `vi.resetModules()` + `await
     // import(...)` (65 files).
     //
-    // 45s, not 15s: a full 32-worker run of this project is 1500+ files on one
-    // machine, and the first test in a file can wait minutes of CPU behind
-    // other workers' module transforms — 15s aborted healthy tests that pass
-    // alone in ~1s. The same headroom applies to hooks for the same reason.
-    testTimeout: 45_000,
-    hookTimeout: 60_000
+    // 120s, not 45s: a full 32-worker run of this project is 1600 files on one
+    // machine, and the first test in a file can wait minutes of CPU behind other
+    // workers' module transforms — 15s aborted healthy tests that pass alone in
+    // ~1s, and 45s still aborted six files (two of them send-then-close) that all
+    // pass in 15 tests when run together. The budget covers contention, not work,
+    // so a healthy run never spends it.
+    testTimeout: 120_000,
+    hookTimeout: 180_000
   }
 }
 
