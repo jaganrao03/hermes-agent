@@ -14,7 +14,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { chromium, expect, type Page, test } from '@playwright/test'
+import { type Browser, chromium, expect, type Page, test } from '@playwright/test'
 
 import {
   composer,
@@ -89,11 +89,16 @@ async function pressEnterDuringComposition(page: Page, preedit = 'wor') {
   await page.waitForTimeout(500)
 }
 
-test('phone Enter inserts a line, not a send', async () => {
-  test.setTimeout(600_000)
+interface PhoneSurface {
+  ctx: Awaited<ReturnType<Browser['newContext']>>
+  page: Page
+  close: () => Promise<void>
+}
 
+/** A sandbox gateway and a phone-shaped Chromium pointed at its built webapp. */
+async function openPhone(label: string, query = ''): Promise<PhoneSurface> {
   const provider = await startScriptedProvider()
-  const sandbox = createCoreSandbox('phone-enter')
+  const sandbox = createCoreSandbox(label)
   writeProviderHome(sandbox.hermesHome, provider.url)
   const port = await freePort()
   fs.appendFileSync(path.join(sandbox.hermesHome, 'config.yaml'), `\nwebapp:\n  enabled: true\n  port: ${port}\n`)
@@ -103,21 +108,54 @@ test('phone Enter inserts a line, not a send', async () => {
     args: ['--no-sandbox']
   })
 
+  const link = new URL(webappLaunchLink(sandbox))
+
+  if (query) {
+    link.searchParams.set(query.split('=')[0], query.split('=')[1] ?? '1')
+  }
+
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    userAgent: ANDROID_UA
+  })
+
+  const page = await ctx.newPage()
+
+  await page.goto(link.toString())
+  await expect(composer(page)).toBeVisible({ timeout: 240_000 })
+
+  await waitForPageInteractive(page)
+
+  return {
+    ctx,
+    page,
+    close: async (): Promise<void> => {
+      await browser.close().catch(() => undefined)
+
+      for (const proc of sandboxProcesses(sandbox)) {
+        try {
+          process.kill(proc.pid, 'SIGKILL')
+        } catch {
+          // already gone
+        }
+      }
+
+      await provider.close()
+      sandbox.cleanup()
+    }
+  }
+}
+
+test('phone Enter inserts a line, not a send', async () => {
+  test.setTimeout(600_000)
+
+  const surface = await openPhone('phone-enter')
+  const { page } = surface
+
   try {
-    const ctx = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-      userAgent: ANDROID_UA
-    })
-
-    const page = await ctx.newPage()
-
-    await page.goto(webappLaunchLink(sandbox))
-    await expect(composer(page)).toBeVisible({ timeout: 240_000 })
-
-    await waitForPageInteractive(page)
 
     await composer(page).click()
     await page.keyboard.type('hello')
@@ -155,17 +193,32 @@ test('phone Enter inserts a line, not a send', async () => {
     expect(composed.split('\n').pop(), `after composition Enter: ${JSON.stringify(composed)}`).toBe('x')
     expect(await visualLines(page), 'composition Enter did not add a rendered line').toBeGreaterThan(linesAtStart + 1)
   } finally {
-    await browser.close().catch(() => undefined)
+    await surface.close()
+  }
+})
 
-    for (const proc of sandboxProcesses(sandbox)) {
-      try {
-        process.kill(proc.pid, 'SIGKILL')
-      } catch {
-        // already gone
-      }
-    }
+test('the diagnostics overlay shows what the keyboard sent', async () => {
+  test.setTimeout(600_000)
 
-    await provider.close()
-    sandbox.cleanup()
+  const { page, close } = await openPhone('phone-keylog', 'debugkeys=1')
+
+  try {
+    // The overlay is what Jagan is asked to read off the phone, so it has to exist,
+    // survive the login redirect (it is localStorage-backed), and carry the events.
+    await composer(page).click()
+    await page.keyboard.type('hi')
+    await pressEnter(page)
+    await pressEnterDuringComposition(page)
+
+    const overlay = page.locator('#hermes-composer-key-log')
+
+    await expect(overlay).toBeVisible({ timeout: 30_000 })
+
+    const logged = (await overlay.textContent()) ?? ''
+
+    expect(logged, `overlay text: ${JSON.stringify(logged)}`).toContain('kd key=Enter')
+    expect(logged, `overlay text: ${JSON.stringify(logged)}`).toContain('bi type=')
+  } finally {
+    await close()
   }
 })

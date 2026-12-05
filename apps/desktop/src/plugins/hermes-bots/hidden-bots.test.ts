@@ -74,10 +74,12 @@ async function loadModules() {
 
 // Pay the graph's cold transform once, up front. `loadModules` re-imports on
 // every test, and charging that one-time cost to whichever test happens to run
-// first makes it time out under a loaded runner.
+// first makes it time out under a loaded runner: the cold transform alone took
+// past 60s while the full UI project (1600 files) was transforming alongside it,
+// then ran in a few seconds on its own. The budget covers contention, not work.
 beforeAll(async () => {
   await loadModules()
-}, 60_000)
+}, 180_000)
 
 beforeEach(() => {
   vi.clearAllMocks()
