@@ -71,6 +71,31 @@ const EDGE_SWIPE_DISTANCE_PX = 48
 const EDGE_SWIPE_TAP_MS = 300
 const EDGE_SWIPE_TAP_SLOP_PX = 8
 
+/** Chrome that owns its own tap. A touch starting on one must not be claimed by
+ *  the edge lane: `preventDefault()` on touchstart cancels the synthetic click
+ *  the control needs. */
+const TAP_OWNER_SELECTOR = [
+  'a',
+  'button',
+  'input',
+  'label',
+  'select',
+  'summary',
+  'textarea',
+  '[contenteditable="true"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[data-slot="composer-root"]'
+].join(',')
+
+const ownsTap = (target: EventTarget | null): boolean =>
+  target instanceof Element && target.closest(TAP_OWNER_SELECTOR) !== null
+
 export function NarrowOverlays() {
   const titlebarHeight = useTitlebarHeight()
   const narrow = useStore($narrowViewport)
@@ -256,6 +281,19 @@ export function NarrowOverlays() {
       const target = touch ? laneAt(touch.clientX) : null
 
       if (!touch || !target) {
+        return
+      }
+
+      // `preventDefault()` here is what takes the gesture away from Android
+      // Chrome — but it also cancels the browser's synthetic click for that
+      // touch. The lane overlaps real chrome: the titlebar's labelled Sessions
+      // button sits at x 14..101 (inside the 64px lane) and the drawer itself
+      // starts at x 0, so claiming every touch there made the one visible
+      // no-gesture path dead on a phone: taps on Sessions and on drawer rows
+      // did nothing. Interactive targets and the already-open drawer keep their
+      // touches; a horizontal drag that starts on one still opens the drawer
+      // through the pointer path and the full-surface swipe hook.
+      if (ownsTap(event.target) || $narrowOverlayPaneIds.get().size > 0) {
         return
       }
 

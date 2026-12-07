@@ -495,3 +495,63 @@ describe('narrow overlay touch lane', () => {
     expect(queryByTestId('sessions-body')).toBeNull()
   })
 })
+
+describe('narrow overlay touch lane never eats a tap', () => {
+  // A phone reports the drawer never opening, from the gesture AND from the
+  // labelled Sessions button. The lane preventDefaults every touch in its first
+  // 64px, and preventDefault on touchstart cancels the browser's synthetic
+  // click — so the one visible no-gesture path (the titlebar's Sessions button,
+  // x 14..101) was dead on the device while every document-level dispatch in
+  // this suite stayed green. jsdom has no layout, so coordinates are faked.
+  const touch = (target: EventTarget, type: string, x: number, y: number) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const point = { clientX: x, clientY: y }
+
+    Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [point] })
+    Object.defineProperty(event, 'changedTouches', { value: [point] })
+
+    return target.dispatchEvent(event)
+  }
+
+  it('lets a tap on a control inside the edge lane through', () => {
+    const { getByTestId, queryByTestId } = render(
+      <>
+        <button data-testid="lane-button" type="button">
+          Sessions
+        </button>
+        <NarrowOverlays />
+      </>
+    )
+    const button = getByTestId('lane-button')
+
+    let claimed = true
+
+    act(() => {
+      claimed = touch(button, 'touchstart', 48, 20)
+      touch(button, 'touchend', 48, 20)
+    })
+
+    // Not default-prevented: the browser still synthesizes the click.
+    expect(claimed).toBe(true)
+    expect(queryByTestId('sessions-body')).toBeNull()
+  })
+
+  it('does not claim a touch that starts on the open drawer', () => {
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    revealPane('sessions')
+
+    const overlay = globalThis.document.querySelector<HTMLElement>('[data-narrow-overlay="sessions"]')
+
+    expect(overlay).toBeTruthy()
+
+    let claimed = true
+
+    act(() => {
+      claimed = touch(overlay!, 'touchstart', 20, 300)
+      touch(overlay!, 'touchend', 20, 300)
+    })
+
+    expect(claimed).toBe(true)
+  })
+})
