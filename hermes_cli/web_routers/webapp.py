@@ -8,6 +8,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import threading
@@ -15,14 +16,18 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
+from pathlib import Path
 
 from hermes_cli.dashboard_auth.request_utils import _http_origin
 from hermes_cli.web_server_surface import policy, private_launch
+from hermes_cli.webapp import webapp_dist_dir
 from hermes_cli.web_session_sockets import (
     GATEWAY_SOCKET, HOST_TERMINAL_SOCKET, SPEAK_STREAM_SOCKET, TRANSCRIBE_STREAM_SOCKET)
 
 _log = logging.getLogger("hermes_cli.web_server")
 router = APIRouter()
+#: Repo root: ``webapp_dist_dir`` resolves the built bundle for a home that shares this install.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WINDOW_TICKET_TTL_SECONDS = 30
 #: A sandboxed (snap/Flatpak) browser's cold start can take several seconds to reach the page.
 LAUNCH_TICKET_TTL_SECONDS = 60
@@ -36,6 +41,56 @@ SESSION_TOKEN_OWNER = {"user_id": "legacy-token-owner", "provider": "session-tok
 def _require_private_webapp(request: Request) -> None:
     if not private_launch(request.app.state):
         raise HTTPException(404, "Private Webapp window handoff is unavailable")
+
+
+@router.get("/api/webapp/build")
+def webapp_build(request: Request, loaded: str = "", vw: int = 0, narrow: int = -1, ov: str = "") -> JSONResponse:
+    """The hashed entry module this server serves *now*, plus the caller's build report.
+
+    A phone that is backgrounded across a rebuild keeps running the bundle it loaded
+    hours ago, so every UI fix looks inert on the device while the same build behaves
+    on a desktop. The Webapp compares ``asset`` with the module its own document
+    loaded and reloads itself once they differ; the query parameters (its loaded
+    module, viewport width, narrow-viewport flag, open overlays) turn the same poll
+    into a one-line device report in the gateway log, which is the only way to see a
+    phone's rendering state without taking it over.
+    """
+    dist = _webapp_dist(request)
+    asset: str | None = None
+    try:
+        html = (dist / "index.html").read_text(encoding="utf-8-sig")
+    except OSError:
+        html = ""
+    for match in _ENTRY_ASSET_RE.finditer(html):
+        asset = match.group(1)
+        break
+    if loaded or vw or narrow >= 0:
+        _report_client_build(request, dist, asset, loaded, vw, narrow, ov)
+    return JSONResponse({"asset": asset}, headers={"Cache-Control": "no-store"})
+
+
+_ENTRY_ASSET_RE = re.compile(r'type="module"[^>]*src="[^"]*?assets/([A-Za-z0-9_.-]+\.js)"')
+_REPORT_LOCK = threading.Lock()
+_REPORTED: dict[str, str] = {}
+
+
+def _webapp_dist(request: Request) -> Path:
+    dist = getattr(request.app.state, "web_dist", None)
+    return Path(dist) if dist else webapp_dist_dir(_PROJECT_ROOT)
+
+
+def _report_client_build(request: Request, dist: Path, asset: str | None, loaded: str, vw: int, narrow: int, ov: str) -> None:
+    """Log one line per (caller, loaded bundle) so a stale phone is visible in the log."""
+    ip = (request.client.host if request.client else "") or ""
+    with _REPORT_LOCK:
+        if _REPORTED.get(ip) == loaded:
+            return
+        _REPORTED[ip] = loaded
+        if len(_REPORTED) > 256:
+            _REPORTED.clear()
+    _log.info(
+        "webapp build report: ip=%s loaded=%s serving=%s stale=%s vw=%s narrow=%s overlays=%s dist=%s",
+        ip, loaded or "-", asset or "-", str(bool(asset) and loaded.rsplit("/", 1)[-1] != asset), vw, narrow, ov or "-", dist)
 
 
 @router.websocket("/api/host-terminal")

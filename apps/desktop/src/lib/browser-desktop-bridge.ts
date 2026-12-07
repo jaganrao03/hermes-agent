@@ -2,6 +2,7 @@ import { externalUrlTarget, LOCAL_CONNECTION_ID } from '@hermes/shared'
 
 import type { HermesApiRequest } from '@/global'
 import { BROWSER_BRIDGE_STUBS } from '@/lib/browser-bridge-stubs'
+import { createBundleFreshness } from '@/lib/browser-bundle-freshness'
 import { createBrowserClipboardBridge } from '@/lib/browser-clipboard'
 import { createBrowserConnectionBridge } from '@/lib/browser-connection'
 import { createBrowserDesktopPluginsBridge } from '@/lib/browser-desktop-plugins'
@@ -167,6 +168,10 @@ export function installBrowserDesktopBridge(): boolean {
 
   window.hermesDesktop = bridge
   document.documentElement.dataset.hermesDesktopHost = 'browser'
+
+  // A phone keeps the installed tab backgrounded across a rebuild and then runs the old
+  // bundle, so a shipped fix looks inert there while the same build behaves on the desktop.
+  createBundleFreshness(api, { indexPath: `${bootstrap.basePath || ''}/` })
 
   return true
 }
