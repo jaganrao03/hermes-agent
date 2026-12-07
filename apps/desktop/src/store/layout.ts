@@ -40,7 +40,11 @@ export const FILE_BROWSER_DEFAULT_WIDTH = `${SIDEBAR_DEFAULT_WIDTH}px`
 export const FILE_BROWSER_MIN_WIDTH = '10rem'
 export const FILE_BROWSER_MAX_WIDTH = '20rem'
 
-export const SIDEBAR_SESSIONS_PAGE_SIZE = 50
+export const SIDEBAR_SESSIONS_PAGE_SIZE = 100
+// The window keeps filling on its own: the "load more" row at the end of the
+// list fetches the next page as soon as it scrolls into view, so a phone drawer
+// reaches the older sessions by scrolling instead of by tapping an ellipsis 50
+// times. The backend caps each slice at 500 rows per request.
 // How deep the list reaches once a filter is on. A filter that only searches
 // the loaded page answers the wrong question — "6 merged PRs" really meant "6
 // among the last 50 rows" — so narrowing the view widens the window it reads.

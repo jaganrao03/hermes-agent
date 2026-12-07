@@ -1830,6 +1830,7 @@ export function ChatSidebar({
                   // next page, which grows every profile at once.
                   !agentsGrouped && !showSessionSkeletons && hasMoreSessions ? (
                     <SidebarLoadMoreRow
+                      auto
                       loading={sessionsLoading || recentsLoadMorePending}
                       onClick={() => void onLoadMoreRecents()}
                       // Recents are post-filtered to non-project sessions, so a
