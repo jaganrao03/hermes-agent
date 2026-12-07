@@ -555,3 +555,24 @@ describe('narrow overlay touch lane never eats a tap', () => {
     expect(claimed).toBe(true)
   })
 })
+
+describe('narrow overlay reveal recovers a hidden pane', () => {
+  // A phone has no zone menu and no ⌘B. When the sessions span is hidden (or a
+  // saved layout dropped it) every reveal path — the edge swipe and the
+  // titlebar's labelled Sessions button — used to find no collapsible and go
+  // inert: the sessions sidebar could never appear again on that device.
+  it('re-adopts a hidden pane instead of ignoring the reveal', () => {
+    asBrowserHost()
+    $hiddenTreePanes.set(new Set(['sessions']))
+
+    const { queryByTestId } = render(<NarrowOverlays />)
+
+    expect(queryByTestId('sessions-body')).toBeNull()
+
+    revealPane('chat-sidebar')
+
+    expect($hiddenTreePanes.get().has('sessions')).toBe(false)
+    expect(queryByTestId('sessions-body')).toBeTruthy()
+    expect(globalThis.document.querySelector('[data-narrow-overlay="sessions"]')).toBeTruthy()
+  })
+})

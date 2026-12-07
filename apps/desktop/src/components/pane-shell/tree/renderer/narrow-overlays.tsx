@@ -27,7 +27,7 @@ import { useWindowControlsOverlap } from '../../geometry'
 import { $narrowOverlayPaneIds } from '../../narrow-overlay-state'
 import { NO_PANE_GROUP } from '../../pane-visibility'
 import { allPaneIds, findGroupOfPane, type LayoutNode } from '../model'
-import { $hiddenTreePanes, $layoutTree, $narrowViewport } from '../store'
+import { $hiddenTreePanes, $layoutTree, $narrowViewport, revealTreePane } from '../store'
 
 import { KeepAlivePaneSlot, useStablePaneHosts } from './keep-alive-panes'
 import { fixedTrackSize, paneChrome, type TrackContext } from './track-model'
@@ -156,6 +156,11 @@ export function NarrowOverlays() {
   const collapsiblesRef = useRef(collapsibles)
   collapsiblesRef.current = collapsibles
 
+  // The registry, unfiltered: a reveal must be able to recover a pane the tree
+  // lost or the user hid, which `collapsibles` deliberately excludes.
+  const panesRef = useRef(panes)
+  panesRef.current = panes
+
   useEffect(() => {
     const active = narrow && !solo && reveal ? collapsibles.find(p => p.id === reveal.id) : undefined
     const zone = active && tree ? findGroupOfPane(tree, active.id) : null
@@ -185,6 +190,23 @@ export function NarrowOverlays() {
       const match = collapsiblesRef.current.find(p => p.id === id || paneChrome(p).revealAliases?.includes(id))
 
       if (!match) {
+        // A phone has no zone menu and no ⌘B: if the span is hidden, or a saved
+        // layout dropped it, the swipe and the titlebar's labelled Sessions
+        // button are the ONLY ways back. Returning here left both inert, so the
+        // sessions sidebar could never appear again on that device. An explicit
+        // open/toggle recovers the pane; a close still has nothing to close.
+        const lost =
+          (detail?.mode ?? 'toggle') === 'close'
+            ? undefined
+            : panesRef.current.find(p => paneChrome(p).collapsible && (p.id === id || paneChrome(p).revealAliases?.includes(id)))
+
+        if (!lost) {
+          return
+        }
+
+        revealTreePane(lost.id)
+        setReveal({ id: lost.id, pinned: true })
+
         return
       }
 
