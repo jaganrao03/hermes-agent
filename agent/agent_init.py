@@ -1369,7 +1369,19 @@ def _compression_codex_settings(cfg: dict[str, Any]) -> tuple[str, bool, Optiona
     return app_server_auto, responses_native, compact_threshold
 
 
-def _parse_compression_config(agent, _agent_cfg) -> CompressionSettings:
+def _effective_prune_tokens(agent, cfg: dict[str, Any], platform: str | None) -> int:
+    """``proactive_prune_tokens``, optionally lowered for non-cron sessions by
+    ``interactive_proactive_prune_tokens`` (no-LLM tool-result prune; cron keeps the global value)."""
+    base = max(0, _parse_config_int(cfg.get("proactive_prune_tokens", 0), 0))
+    if (platform or getattr(agent, "platform", None)) == "cron":
+        return base
+    inter = max(0, _parse_config_int(cfg.get("interactive_proactive_prune_tokens", 0), 0))
+    if inter <= 0:
+        return base
+    return min(base, inter) if base else inter
+
+
+def _parse_compression_config(agent, _agent_cfg, platform: str | None = None) -> CompressionSettings:
     """Parse the ``compression`` section. Defaults here MUST match DEFAULT_CONFIG."""
     cfg = _cfg_dict(_agent_cfg, "compression")
     threshold, autoraise_notice_enabled = _compression_threshold(agent, cfg)
@@ -1386,6 +1398,12 @@ def _parse_compression_config(agent, _agent_cfg) -> CompressionSettings:
     threshold_tokens = cfg.get("threshold_tokens", cfg_get(DEFAULT_CONFIG, "compression", "threshold_tokens"))
     if threshold_tokens is not None:
         threshold_tokens = _positive_int(threshold_tokens)
+    # interactive_threshold_tokens (opt-in, default unset): a LOWER absolute trigger for interactive/gateway
+    # sessions only. Cron agents (platform "cron") keep the global value: their prompts are large by design
+    # and compacting them mid-run would add summary calls and drop tool output the job still needs.
+    _interactive_cap = _positive_int(cfg.get("interactive_threshold_tokens"), reject=(bool, float))
+    if _interactive_cap is not None and (platform or getattr(agent, "platform", None)) != "cron":
+        threshold_tokens = min(threshold_tokens, _interactive_cap) if threshold_tokens else _interactive_cap
     # Non-system head messages to protect (system prompt is always protected); 0 is a
     # legitimate "system prompt + summary + tail".
     protect_first = max(0, int(cfg.get("protect_first_n", 3)))
@@ -1409,7 +1427,7 @@ def _parse_compression_config(agent, _agent_cfg) -> CompressionSettings:
         min_tail_users=max(1, _parse_config_int(cfg.get("min_tail_user_messages", 1), 1)),
         max_attempts=min(max_attempts, 10),
         # Opt-in proactive tool-result prune trigger (0 = disabled; negatives = disabled).
-        proactive_prune_tokens=max(0, _parse_config_int(cfg.get("proactive_prune_tokens", 0), 0)),
+        proactive_prune_tokens=_effective_prune_tokens(agent, cfg, platform),
         proactive_prune_min_chars=_parse_config_int(
             cfg.get("proactive_prune_min_result_chars", 8000), 8000
         ),
@@ -2193,7 +2211,7 @@ def init_agent(
     _apply_display_config(agent, _agent_cfg, platform)
     _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=memory_manager)
     _apply_agent_section(agent, _agent_cfg)
-    cs = _parse_compression_config(agent, _agent_cfg)
+    cs = _parse_compression_config(agent, _agent_cfg, platform)
     _config_context_length, _custom_providers, _effective_context_length, _model_cfg = _resolve_context_length(
         agent, _agent_cfg, base_url
     )
