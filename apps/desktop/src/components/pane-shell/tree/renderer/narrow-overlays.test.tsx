@@ -326,15 +326,44 @@ describe('narrow overlay of a stacked zone', () => {
       bots
     )
 
-    // The user dragged the zone to 170px; the declared 260px must lose.
-    expect(width).toBe('170px')
+    // The user dragged the zone to 170px; the declared 260px must lose. The
+    // drawer still refuses to resolve below the readable floor (a collapsed
+    // side's 28px rail must never become a drawer width).
+    expect(width).toBe('max(200px, 170px)')
     expect(width).not.toBe('260px')
 
     // And the seamless fallback: without a tree the declared width still
     // sizes the overlay.
     expect(narrowOverlayWidth({ paneFor: () => undefined, paneGone: () => false, overrides: {} }, null, bots)).toBe(
-      '260px'
+      'max(200px, 260px)'
     )
+  })
+
+  it('never opens as a hairline when the revealed zone sits on a collapsed rail', () => {
+    // Collapsing a side shrinks its track to the rail (28px). The reveal then
+    // inherited that track and opened a 28px drawer, which on a phone reads as
+    // "the sidebar did not open at all". A floating drawer must stay readable.
+    setPaneWidthOverride('sessions', 28)
+
+    const tree = $layoutTree.get()!
+
+    expect(tree).toBeTruthy()
+
+    const sessions = registry.getArea('panes').find(p => p.id === 'sessions')!
+    const width = narrowOverlayWidth(
+      {
+        paneFor: id => registry.getArea('panes').find(p => p.id === id),
+        paneGone: () => false,
+        overrides: $paneStates.get()
+      },
+      tree,
+      sessions
+    )
+
+    // Whatever the nested resolution is, the readable floor wraps it.
+    expect(width.startsWith('max(200px,')).toBe(true)
+    expect(width).not.toBe('28px')
+    expect(width).not.toBe('max(28px, 170px)')
   })
 })
 

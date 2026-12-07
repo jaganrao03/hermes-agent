@@ -38,16 +38,26 @@ import { fixedTrackSize, paneChrome, type TrackContext } from './track-model'
  *  and the docked zone can never disagree. Falls back to the pane's declared
  *  `data.width` (then 18rem) when no zone claims the pane. Pure, so the
  *  regression test asserts the resolution itself (jsdom's CSSOM drops the
- *  `min()` wrapper from style.width, hiding the rendered result). */
+ *  `min()` wrapper from style.width, hiding the rendered result).
+ *
+ *  The docked track is a poor lower bound once a side is collapsed: the rail
+ *  width (28px) is a perfectly valid track for a collapsed column, and every
+ *  reveal inherited it, opening a hairline drawer that read as "the sidebar
+ *  does not open". A floating drawer must stay readable whatever the rail
+ *  under it became, so the result never resolves below NARROW_OVERLAY_MIN_PX
+ *  (still capped by the 85vw the caller applies). */
+export const NARROW_OVERLAY_MIN_PX = 200
+
 export function narrowOverlayWidth(ctx: TrackContext, tree: LayoutNode | null, revealed: Contribution): string {
-  if (!tree) {
-    return paneChrome(revealed).width ?? '18rem'
-  }
+  const docked = tree
+    ? (() => {
+        const zone = findGroupOfPane(tree, revealed.id)
 
-  const zone = findGroupOfPane(tree, revealed.id)
-  const track = zone ? fixedTrackSize(zone, 'row', ctx) : null
+        return (zone ? fixedTrackSize(zone, 'row', ctx) : null) ?? paneChrome(revealed).width ?? '18rem'
+      })()
+    : (paneChrome(revealed).width ?? '18rem')
 
-  return track ?? paneChrome(revealed).width ?? '18rem'
+  return `max(${NARROW_OVERLAY_MIN_PX}px, ${docked})`
 }
 
 /** Which edge a collapsible pane leaves the grid through. */
