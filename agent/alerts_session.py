@@ -68,14 +68,17 @@ def ensure_session(conn: sqlite3.Connection, session_id: str, title: str = SESSI
         return session_id
 
     now = time.time()
+    # Create a legacy-shaped (route-less) row on purpose: the gateway adopts
+    # desktop history into a local receipt on first open. A bare 'local' row
+    # with a route but no receipt is unopenable (restore refuses it).
     conn.execute(
         """
         INSERT INTO sessions (
             id, source, session_key, chat_id, chat_type, started_at, title, title_source,
             created_source, pinned, archived, hidden, message_count, last_activity_at
-        ) VALUES (?, 'local', ?, ?, 'dm', ?, ?, 'user', 'system', 1, 0, 0, 0, ?)
+        ) VALUES (?, 'desktop', NULL, NULL, 'dm', ?, ?, 'user', 'system', 1, 0, 0, 0, ?)
         """,
-        (session_id, f"agent:main:local:dm:{session_id}", session_id, now, title, now),
+        (session_id, now, title, now),
     )
 
     return session_id
