@@ -36,6 +36,7 @@ from hermes_cli.dashboard_auth.request_utils import (
     access_token_max_age as _expires_in_seconds, client_ip as _client_ip,
     cookie_origin_is_allowed, extract_bearer as _extract_bearer, is_safe_next_path,
     scan_session_providers, unreachable_response)
+from hermes_cli.web_server_static_assets import PWA_INSTALL_FILES
 
 _log = logging.getLogger(__name__)
 
@@ -54,7 +55,9 @@ _GATE_PUBLIC_PREFIXES: tuple[str, ...] = (
 # and log an auto-SSO ``login_start`` with no sign-in behind it. The browser fetches the Webapp's
 # notification worker again for each update check, which a notification click can start long after
 # the sign-in expired; a redirect there fails the update and starts the same stray ``login_start``.
-_GATE_PUBLIC_FILES: frozenset[str] = frozenset({"/apple-touch-icon.png", "/notification-worker.js"})
+_GATE_PUBLIC_FILES: frozenset[str] = frozenset({"/apple-touch-icon.png", "/notification-worker.js"}) | frozenset(
+    f"/{name}" for name in PWA_INSTALL_FILES
+)
 
 
 def _path_is_public(path: str) -> bool:

@@ -49,6 +49,21 @@ def test_worker_script_answers_without_a_session(gated_webapp, prefix):
     assert "no-store" in response.headers.get("cache-control", "")
 
 
+@pytest.mark.parametrize("name", ["manifest.webmanifest", "hermes-pwa-192.png", "hermes-pwa-512.png"])
+def test_install_assets_answer_without_a_session(gated_webapp, name):
+    path = f"/{name}"
+    assert gated_webapp.get(path, follow_redirects=False).status_code == 404
+    (web_server.app.state.web_dist / name).write_bytes(b"test asset")
+
+    response = gated_webapp.get(path, headers={"X-Forwarded-Prefix": "/hermes"}, follow_redirects=False)
+    assert response.status_code == 200
+    assert response.content == b"test asset"
+    assert "no-store" in response.headers.get("cache-control", "")
+    assert response.headers["content-type"].split(";")[0] == (
+        "application/manifest+json" if name.endswith(".webmanifest") else "image/png"
+    )
+
+
 @pytest.mark.parametrize("path", ["/notification-worker.js.map", "/notification-worker.jsx", "/sw.js"])
 def test_other_scripts_still_require_sign_in(gated_webapp, path):
     response = gated_webapp.get(path, follow_redirects=False)

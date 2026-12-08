@@ -37,6 +37,7 @@ import { createBrowserUiPreferences } from '@/lib/browser-ui-preferences'
 import { createBrowserUploadsBridge } from '@/lib/browser-uploads'
 import { announceWebappWindow, createBrowserWindowOpener, sessionWindowTarget } from '@/lib/browser-window'
 import { createBrowserZoom } from '@/lib/browser-zoom'
+import { installPwaPushBridge, pushBase } from '@/lib/pwa-push'
 import { shellCopy } from '@/lib/shell-copy'
 import { failDesktopBoot } from '@/store/boot'
 import { $composerAttachments, $composerDraft } from '@/store/composer'
@@ -369,6 +370,14 @@ export function installBrowserDesktopBridge(): boolean {
   window.hermesDesktop = bridge
   document.documentElement.dataset.hermesDesktopHost = 'browser'
   installBrowserNotifications(bootstrap.basePath, currentProfile)
+
+  if (savedConnectionsServed() && !bootstrap.privateSession) {
+    const manifest = document.createElement('link')
+    manifest.rel = 'manifest'
+    manifest.href = new URL('manifest.webmanifest', pushBase()).href
+    document.head.append(manifest)
+    installPwaPushBridge()
+  }
   const freshness = createBundleFreshness(api, {
     canReload: () =>
       !$busy.get() &&

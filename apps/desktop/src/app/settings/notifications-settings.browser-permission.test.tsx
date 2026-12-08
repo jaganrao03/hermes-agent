@@ -7,6 +7,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NotificationsSettings } from './notifications-settings'
 
 vi.mock('@/lib/host-capabilities', () => ({ hostHas: (name: string) => name === 'browserNotifications' }))
+const { state, enable, disable, sendTest } = vi.hoisted(() => ({
+  state: vi.fn(async () => 'off'),
+  enable: vi.fn(async () => 'on'),
+  disable: vi.fn(async () => 'off'),
+  sendTest: vi.fn(async () => true)
+}))
+vi.mock('@/lib/pwa-push', () => ({ pwaPushState: state, enablePwaPush: enable, disablePwaPush: disable, sendTestPwaPush: sendTest }))
 vi.mock('@/store/notifications', () => ({ notify: vi.fn() }))
 vi.mock('@/store/native-notifications', async () => {
   const { atom } = await import('nanostores')
@@ -65,4 +72,21 @@ it.each([
   expect(FakeNotification.requestPermission).toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
   expect(screen.getByText(state)).toBeTruthy()
+})
+
+it('offers separate controls for enable, test, and disable on an authenticated webapp', async () => {
+  vi.stubGlobal('__HERMES_AUTH_REQUIRED__', true)
+  vi.stubGlobal('__HERMES_UI_SURFACE__', 'webapp')
+  renderAlerts()
+  expect(screen.getByText('Background push')).toBeTruthy()
+
+  const enableButton = await screen.findByRole('button', { name: 'Enable push' })
+  await act(async () => { fireEvent.click(enableButton) })
+  expect(enable).toHaveBeenCalledOnce()
+  const testButton = screen.getByRole('button', { name: 'Test background push' })
+  await act(async () => { fireEvent.click(testButton) })
+  expect(sendTest).toHaveBeenCalledOnce()
+  const button = screen.getByRole('button', { name: 'Disable push' })
+  await act(async () => { fireEvent.click(button) })
+  expect(disable).toHaveBeenCalledOnce()
 })

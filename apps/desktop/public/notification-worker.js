@@ -302,9 +302,38 @@ self.addEventListener('message', event => {
   }
 })
 
+self.addEventListener('push', event => {
+  let message = {}
+  try {
+    message = event.data?.json() ?? {}
+  } catch {
+    // A legacy push may send plain text instead of JSON.
+    message = { body: event.data?.text() }
+  }
+  if (typeof message === 'string') message = { body: message }
+
+  // Ignore the old payload's URL: resolve only through this worker's own scope.
+  event.waitUntil(self.registration.showNotification(typeof message.title === 'string' && message.title ? message.title : 'Hermes', {
+    body: typeof message.body === 'string' ? message.body : '',
+    icon: new URL('apple-touch-icon.png', self.registration.scope).href,
+    tag: typeof message.tag === 'string' ? message.tag : 'hermes',
+    data: { focusSessionId: message.sessionId, profile: message.profile }
+  }))
+})
+
 self.addEventListener('notificationclick', event => {
   event.notification.close()
   event.waitUntil(openHermes(event.notification.data ?? {}))
+})
+
+self.addEventListener('pushsubscriptionchange', event => {
+  event.waitUntil(self.clients.matchAll({ includeUncontrolled: true, type: 'window' }).then(tabs => {
+    for (const tab of tabs) {
+      if (isWebappPage(tab.url)) {
+        tab.postMessage({ type: 'hermes-push-resubscribe' })
+      }
+    }
+  }))
 })
 
 /** Whether *url* is a Webapp tab: its base path, with or without the trailing slash, or its index.html. The

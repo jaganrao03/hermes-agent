@@ -134,11 +134,12 @@ async function startWorker(windows: FakeWindowClient[], indexedDB?: ReturnType<t
     openWindow: vi.fn(async (_url: string) => null)
   }
 
+  const showNotification = vi.fn<(title: string, options: NotificationOptions) => Promise<void>>(async () => undefined)
   vi.stubGlobal('self', {
     addEventListener: (type: string, listener: Listener) => listeners.set(type, listener),
     clients,
     ...(indexedDB ? { indexedDB } : {}),
-    registration: { scope: SCOPE },
+    registration: { scope: SCOPE, showNotification },
     skipWaiting: vi.fn(async () => undefined)
   })
   vi.resetModules()
@@ -168,7 +169,20 @@ async function startWorker(windows: FakeWindowClient[], indexedDB?: ReturnType<t
     await Promise.all(pending)
   }
 
-  return { clients, click, postFrom }
+  const push = async (json: unknown) => {
+    const pending: Promise<unknown>[] = []
+    listeners.get('push')?.({ data: { json: () => json }, waitUntil: (promise: Promise<unknown>) => pending.push(promise) })
+    await Promise.all(pending)
+    return showNotification.mock.calls[0]
+  }
+
+  const rotatePush = async () => {
+    const pending: Promise<unknown>[] = []
+    listeners.get('pushsubscriptionchange')?.({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) })
+    await Promise.all(pending)
+  }
+
+  return { clients, click, postFrom, push, rotatePush }
 }
 
 afterEach(() => {
@@ -178,6 +192,33 @@ afterEach(() => {
 })
 
 describe('notification worker', () => {
+  it('asks only tabs for this Webapp to sync a rotated subscription', async () => {
+    const tab = new FakeWindowClient(SCOPE)
+    const other = new FakeWindowClient('https://hermes.example/other/')
+    const worker = await startWorker([tab, other])
+
+    await worker.rotatePush()
+
+    expect(tab.messages).toEqual([{ type: 'hermes-push-resubscribe' }])
+    expect(other.messages).toEqual([])
+  })
+
+  it('shows background pushes and opens the prefixed chat rather than the payload URL', async () => {
+    const worker = await startWorker([])
+    const [title, options] = await worker.push({ body: 'Cron finished', sessionId: 'stored 1', url: 'https://other.example/' })
+    expect(title).toBe('Hermes')
+    expect(options).toMatchObject({ body: 'Cron finished', icon: `${SCOPE}apple-touch-icon.png` })
+    await worker.click(options.data)
+    expect(worker.clients.openWindow).toHaveBeenCalledWith(`${SCOPE}#/stored%201`)
+  })
+
+  it('accepts a legacy JSON string as the body', async () => {
+    const worker = await startWorker([])
+    const [title, options] = await worker.push('Cron finished')
+    expect(title).toBe('Hermes')
+    expect(options.body).toBe('Cron finished')
+  })
+
   it('brings the Webapp tab used last forward and asks it to open the session', async () => {
     const otherApp = new FakeWindowClient('https://hermes.example/other/')
     const last = new FakeWindowClient('https://hermes.example/hermes/?profile=p2#/abc')

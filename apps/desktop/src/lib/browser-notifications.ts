@@ -255,7 +255,7 @@ async function whenActive(registration: ServiceWorkerRegistration): Promise<Serv
 
 /** The notification worker's registration once it is active, or null where this browser runs no
  *  worker. A failed registration (a dropped connection) is tried again on the next event. */
-function notificationWorker(): Promise<null | ServiceWorkerRegistration> {
+export function notificationWorker(): Promise<null | ServiceWorkerRegistration> {
   if (!('serviceWorker' in navigator)) {
     return Promise.resolve(null)
   }

@@ -14,6 +14,15 @@ export interface NotificationSettingsTranslations {
     allow: string
     states: Record<'default' | 'denied' | 'granted' | 'insecure' | 'unsupported', string>
   }
+  backgroundPush?: {
+    title: string
+    description: string
+    enable: string
+    disable: string
+    test: string
+    unavailable: string
+    error: string
+  }
   phonePresence: {
     title: string
     description: string

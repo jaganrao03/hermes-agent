@@ -51,6 +51,15 @@ export const enNotifications = {
       unsupported: 'This browser cannot show notifications. The tab title still flashes.'
     }
   },
+  backgroundPush: {
+    title: 'Background push',
+    description: 'Get notifications from this Hermes gateway even when the web app is closed.',
+    enable: 'Enable push',
+    disable: 'Disable push',
+    test: 'Test background push',
+    unavailable: 'Requires HTTPS, notification permission and a browser that supports Web Push.',
+    error: 'Background push failed. Check that the gateway’s pwa-push plugin is enabled.'
+  },
   phonePresence: {
     title: 'This computer for phone notifications',
     description: 'What this window tells Hermes about you being here. A phone notification plugin decides what to do with it.',

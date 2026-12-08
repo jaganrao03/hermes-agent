@@ -4,11 +4,14 @@ import { type ComponentProps, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useI18n } from '@/i18n'
+import { enNotifications } from '@/i18n/en_notifications'
 import type { NotificationSettingsTranslations } from '@/i18n/types_notifications'
+import { browserBootstrap } from '@/lib/browser-transport'
 import { COMPLETION_SOUND_VARIANTS, previewCompletionSound } from '@/lib/completion-sound'
 import { triggerHaptic } from '@/lib/haptics'
 import { hostHas } from '@/lib/host-capabilities'
 import { Bell, Play } from '@/lib/icons'
+import { disablePwaPush, enablePwaPush, pwaPushState, type PwaPushState, sendTestPwaPush } from '@/lib/pwa-push'
 import { coarseElapsed } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import {
@@ -64,6 +67,71 @@ function BrowserPermissionRow() {
       }
       description={copy.states[permission]}
       id={settingElementId(SETTING_IDS.notifications.browserPermission)}
+      title={copy.title}
+    />
+  )
+}
+
+function BackgroundPushRow() {
+  const { t } = useI18n()
+  const copy = t.settings.notifications.backgroundPush ?? enNotifications.backgroundPush
+  const [state, setState] = useState<PwaPushState | null>(null)
+  const [pending, setPending] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    const refresh = () => void pwaPushState().then(next => {
+      if (mounted) {
+        setState(next)
+      }
+    })
+    refresh()
+    window.addEventListener('focus', refresh)
+
+    return () => {
+      mounted = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  const toggle = async () => {
+    setPending(true)
+    try {
+      setState(await (state === 'on' ? disablePwaPush() : enablePwaPush()))
+    } catch {
+      setState('error')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const test = async () => {
+    setPending(true)
+    try {
+      const ok = await sendTestPwaPush()
+      notify({ kind: ok ? 'info' : 'error', message: ok ? t.settings.notifications.testSent : copy.error })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const unavailable = state === 'denied' || state === 'insecure' || state === 'unsupported'
+
+  return (
+    <ListRow
+      action={state && !unavailable ? (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button disabled={pending} onClick={() => void toggle()} size="sm" type="button" variant="outline">
+            {state === 'on' ? copy.disable : copy.enable}
+          </Button>
+          {state === 'on' && (
+            <Button disabled={pending} onClick={() => void test()} size="sm" type="button" variant="outline">
+              {copy.test}
+            </Button>
+          )}
+        </div>
+      ) : undefined}
+      description={unavailable ? copy.unavailable : state === 'error' ? copy.error : copy.description}
       title={copy.title}
     />
   )
@@ -148,6 +216,9 @@ export function NotificationsSettings({ subpage }: NotificationsSettingsProps = 
   const completionSoundVariantId = useStore($completionSoundVariantId)
   const copy = t.settings.notifications
   const pages = useSettingsPagesCopy()
+  const backgroundPush = hostHas('browserNotifications') &&
+    browserBootstrap()?.authRequired === true &&
+    (window as Window & { __HERMES_UI_SURFACE__?: string }).__HERMES_UI_SURFACE__ === 'webapp'
   const showAlerts = subpage === undefined || subpage === 'alerts'
   const showSounds = redesign || subpage === undefined || subpage === 'sounds'
 
@@ -203,6 +274,7 @@ export function NotificationsSettings({ subpage }: NotificationsSettingsProps = 
       />
 
       {!redesign && hostHas('browserNotifications') && <BrowserPermissionRow />}
+      {!redesign && backgroundPush && <BackgroundPushRow />}
       {(redesign ? primaryKinds : NATIVE_NOTIFICATION_KINDS).map(renderKind)}
     </SettingsCard>
   )
@@ -292,12 +364,13 @@ export function NotificationsSettings({ subpage }: NotificationsSettingsProps = 
           <SettingsGroup title={t.settings.subpages.notificationSounds}>{soundsCard}</SettingsGroup>
           {showAlerts && (
             <SettingsDisclosure
-              count={additionalKinds.length + (hostHas('browserNotifications') ? 1 : 0) + 1}
+              count={additionalKinds.length + (hostHas('browserNotifications') ? 1 : 0) + (backgroundPush ? 1 : 0) + 1}
               description={pages.notifications.advancedDesc}
               title={t.settings.sections.advanced}
             >
               <SettingsCard>
                 {hostHas('browserNotifications') && <BrowserPermissionRow />}
+                {backgroundPush && <BackgroundPushRow />}
                 {additionalKinds.map(renderKind)}
                 <PhonePresenceRow />
               </SettingsCard>
