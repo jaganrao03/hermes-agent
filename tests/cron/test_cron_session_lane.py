@@ -30,6 +30,7 @@ def _capture(monkeypatch):
 
     monkeypatch.setattr(alerts_session, "append_alert", fake_append)
     monkeypatch.setattr("cron.scheduler_delivery._record_delivery_verification", lambda *a, **k: None)
+    monkeypatch.setattr("cron.webapp_push.notify_lane", lambda *a, **k: None)
 
     return calls
 
@@ -66,3 +67,27 @@ def test_storage_failure_is_reported_not_swallowed(monkeypatch):
     error = _deliver_result({"id": "j3", "name": "rent", "deliver": "session:alerts"}, "rent posted")
 
     assert error == "session:alerts: database is locked"
+
+
+def test_lane_append_pushes_to_the_webapp(monkeypatch):
+    calls = _capture(monkeypatch)
+    pushes = []
+
+    monkeypatch.setattr(
+        "cron.webapp_push.notify_lane",
+        lambda job, content, session_id, **kwargs: pushes.append((job["id"], content, session_id, kwargs)),
+    )
+
+    error = _deliver_result({"id": "j4", "name": "disk-watch", "deliver": "session:alerts"}, "disk at 91%")
+
+    assert error is None
+    assert calls
+    assert pushes == [("j4", "disk at 91%", "local-x", {"for_failure": False})]
+
+
+def test_preflight_accepts_an_in_app_lane():
+    from cron.scheduler_preflight import _preflight_check_delivery
+
+    assert _preflight_check_delivery({"deliver": "session:alerts"}) is None
+    assert _preflight_check_delivery({"deliver": "session:digest,bot-chat:deals"}) is None
+    assert _preflight_check_delivery({"deliver": "session:"}) is not None

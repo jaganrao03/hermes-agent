@@ -1856,10 +1856,12 @@ def _deliver_to_sessions(job: dict, content: str, *, for_failure: bool = False) 
         return None
 
     from agent.alerts_session import append_alert
+    from cron.webapp_push import notify_lane
 
+    pushed = False
     for lane in lanes:
         try:
-            append_alert(
+            record = append_alert(
                 content,
                 job_name=job.get("name"),
                 job_id=job.get("id"),
@@ -1870,6 +1872,14 @@ def _deliver_to_sessions(job: dict, content: str, *, for_failure: bool = False) 
                 "Job '%s': session:%s append failed", job.get("id", "?"), lane, exc_info=True
             )
             return f"session:{lane}: {exc}"
+        if not pushed:
+            notify_lane(
+                job,
+                content,
+                str((record or {}).get("session_id") or ""),
+                for_failure=for_failure,
+            )
+            pushed = True
 
     return None
 
