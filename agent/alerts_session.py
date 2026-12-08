@@ -29,6 +29,23 @@ SESSION_ID = f"local-{_SESSION_HEX}"
 SESSION_TITLE = "Alerts"
 
 
+def session_for_lane(lane: str) -> tuple[str, str]:
+    """Stable ``(session_id, title)`` for a lane name.
+
+    ``alerts`` keeps the original seeded id so sessions created before lanes
+    existed are reused rather than duplicated; any other lane derives its own id
+    from the same seed shape.
+    """
+    name = (lane or "alerts").strip().lower() or "alerts"
+
+    if name == "alerts":
+        return SESSION_ID, SESSION_TITLE
+
+    seed = f"{_SESSION_SEED.decode()}:{name}".encode()
+
+    return f"local-{hashlib.sha256(seed).hexdigest()}", name.title()
+
+
 def default_db_path() -> Path:
     """The profile's state.db (``HERMES_HOME`` aware)."""
     from hermes_cli.config import get_hermes_home
@@ -43,12 +60,12 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def ensure_session(conn: sqlite3.Connection, title: str = SESSION_TITLE) -> str:
-    """Create the Alerts session if it is missing; return its id."""
-    row = conn.execute("SELECT id FROM sessions WHERE id = ?", (SESSION_ID,)).fetchone()
+def ensure_session(conn: sqlite3.Connection, session_id: str, title: str = SESSION_TITLE) -> str:
+    """Create the alert session if it is missing; return its id."""
+    row = conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
 
     if row is not None:
-        return SESSION_ID
+        return session_id
 
     now = time.time()
     conn.execute(
@@ -58,10 +75,10 @@ def ensure_session(conn: sqlite3.Connection, title: str = SESSION_TITLE) -> str:
             created_source, pinned, archived, hidden, message_count, last_activity_at
         ) VALUES (?, 'local', ?, ?, 'dm', ?, ?, 'user', 'system', 1, 0, 0, 0, ?)
         """,
-        (SESSION_ID, f"agent:main:local:dm:{SESSION_ID}", SESSION_ID, now, title, now),
+        (session_id, f"agent:main:local:dm:{session_id}", session_id, now, title, now),
     )
 
-    return SESSION_ID
+    return session_id
 
 
 def _format_message(content: str, *, job_name: Optional[str], job_id: Optional[str]) -> str:
@@ -77,10 +94,10 @@ def append_alert(
     *,
     job_name: Optional[str] = None,
     job_id: Optional[str] = None,
-    title: str = SESSION_TITLE,
+    lane: str = "alerts",
     db_path: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Append one alert as a message in the Alerts session.
+    """Append one alert as a message in the lane's session.
 
     Returns ``{"session_id", "message_id", "session_title"}``. Raises on any
     storage failure so a delivery result can report it instead of pretending the
@@ -96,11 +113,12 @@ def append_alert(
     if not path.exists():
         raise FileNotFoundError(f"state.db not found at {path}")
 
+    session_id, title = session_for_lane(lane)
     conn = _connect(path)
 
     try:
         with conn:  # one transaction: session row + message + aggregates
-            session_id = ensure_session(conn, title)
+            session_id = ensure_session(conn, session_id, title)
             now = time.time()
             body = _format_message(text, job_name=job_name, job_id=job_id)
             cur = conn.execute(

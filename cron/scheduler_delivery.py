@@ -925,6 +925,9 @@ def _resolve_delivery_targets(job: dict, *, for_failure: bool = False) -> list[d
         raw = raw.strip()
         if not raw:
             continue
+        if raw.lower().startswith(_SESSION_LANE_PREFIX):
+            # In-app lane: appended by _deliver_to_sessions, not sent anywhere.
+            continue
         from_broadcast = raw.lower() in _ROUTING_TOKENS
         for part in _expand_routing_tokens(raw):
             target = _resolve_single_delivery_target(job, part, from_broadcast=from_broadcast)
@@ -1815,6 +1818,62 @@ def _unresolved_delivery_outcome(job: dict, for_failure: bool) -> Optional[str]:
     return msg
 
 
+_SESSION_LANE_PREFIX = "session:"
+
+
+def _session_delivery_lanes(job: dict, *, for_failure: bool = False) -> list[str]:
+    """Session lanes named by the deliver field: ``session:alerts`` -> ``["alerts"]``.
+
+    Cron used to offer only outward lanes (chat platforms) and ``local`` (a file
+    nobody reads). A session lane keeps the output inside the app by appending it
+    to a transcript session, where the conversation already lives.
+    """
+    deliver = _normalize_deliver_value(_delivery_lane_value(job, for_failure=for_failure))
+    lanes: list[str] = []
+
+    for raw in str(deliver or "").split(","):
+        part = raw.strip()
+        if not part.lower().startswith(_SESSION_LANE_PREFIX):
+            continue
+        lane = part[len(_SESSION_LANE_PREFIX):].strip()
+        if lane and lane not in lanes:
+            lanes.append(lane)
+
+    return lanes
+
+
+def _deliver_to_sessions(job: dict, content: str, *, for_failure: bool = False) -> Optional[str]:
+    """Append the run's text to every session lane. None on success, else the error."""
+    lanes = _session_delivery_lanes(job, for_failure=for_failure)
+    if not lanes:
+        return None
+
+    from cron.scheduler import _is_cron_silence_response
+    from gateway.delivery import _is_silence_narration
+
+    if not content or not content.strip() or _is_cron_silence_response(content) or _is_silence_narration(content):
+        # A quiet run must not leave a "NO_REPLY" gravestone in the inbox.
+        return None
+
+    from agent.alerts_session import append_alert
+
+    for lane in lanes:
+        try:
+            append_alert(
+                content,
+                job_name=job.get("name"),
+                job_id=job.get("id"),
+                lane=lane,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Job '%s': session:%s append failed", job.get("id", "?"), lane, exc_info=True
+            )
+            return f"session:{lane}: {exc}"
+
+    return None
+
+
 def _deliver_result(
     job: dict, content: str, adapters=None, loop=None, *, for_failure: bool = False
 ) -> Optional[str]:
@@ -1827,9 +1886,13 @@ def _deliver_result(
         content = strip_internal_cron_header(content)
     job.pop("_bot_chat_delivery_receipts", None)
     job.pop("_notification_all_targets_suppressed", None)
+    session_error = _deliver_to_sessions(job, content, for_failure=for_failure)
     targets = _resolve_delivery_targets(job, for_failure=for_failure)
     if not targets:
         _record_delivery_verification(job, [])
+        if _session_delivery_lanes(job, for_failure=for_failure):
+            # The session lane was the whole delivery; report its outcome.
+            return session_error
         return _unresolved_delivery_outcome(job, for_failure)
 
     # Restart-safe workers have no live gateway adapters: hand the send back through a durable
