@@ -305,7 +305,7 @@ interface ChatSidebarProps extends React.ComponentProps<typeof Sidebar> {
   onLoadMoreMessaging?: (platform: string) => Promise<void> | void
   onResumeSession: (sessionId: string, session?: SessionInfo) => void
   onDeleteSession: (sessionId: string, session?: SessionInfo) => void
-  onArchiveSession: (sessionId: string, session?: SessionInfo) => void
+  onArchiveSession: (sessionId: string, session?: SessionInfo) => Promise<void> | void
   onBranchSession: (sessionId: string, profile?: string, session?: SessionInfo) => void
   onNewSessionInWorkspace: (path: null | string, owner?: AgentProfileRoute) => void
   /** Create a brand-new session and open it as a tile. `dir` is the dock edge

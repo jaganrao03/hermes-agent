@@ -3057,6 +3057,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       done: string
     }
     markAllRead: string
+    selectChats: string
+    selectChat: (title: string) => string
+    archiveSelectedChats: (count: number) => string
   }
 
   composer: {

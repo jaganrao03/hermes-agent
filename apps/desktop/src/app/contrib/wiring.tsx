@@ -1172,7 +1172,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
         : ownerLookupSessionRows().some(r => r.archived === true && sessionMatchesStoredId(r, sessionId)) ||
           $archivedSessions.get().some(r => sessionMatchesStoredId(r, sessionId))
 
-      void (isArchived ? unarchiveSession(sessionId, row) : archiveSession(sessionId, row))
+      return isArchived ? unarchiveSession(sessionId, row) : archiveSession(sessionId, row)
     },
     onAttachDroppedItems: composer.attachDroppedItems,
     onAttachImageBlob: composer.attachImageBlob,

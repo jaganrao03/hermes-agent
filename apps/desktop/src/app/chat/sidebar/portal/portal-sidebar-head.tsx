@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -63,7 +63,7 @@ export function usePortalSidebarSearch(setQuery: (query: string) => void): Porta
 
 /** The chats column header (HADESK-265): "Chats" heading (brand lives in the Global Nav Sidebar),
  *  with filter & search controls at the end. */
-export function PortalSidebarHead({ search }: { search: PortalSidebarSearch }) {
+export function PortalSidebarHead({ search, selection }: { search: PortalSidebarSearch; selection?: ReactNode }) {
   const { t } = useI18n()
   const hasUnreadFinished = useStoreSelector($unreadFinishedSessionIds, ids => ids.length > 0)
   const hasPersistedMarkers = useStoreSelector($unreadFinishedMarkers, markers =>
@@ -93,6 +93,7 @@ export function PortalSidebarHead({ search }: { search: PortalSidebarSearch }) {
             </Button>
           </Tip>
         ) : null}
+        {selection}
         <PortalFilterMenu />
         <Tip label={t.sidebar.searchAria}>
           <Button

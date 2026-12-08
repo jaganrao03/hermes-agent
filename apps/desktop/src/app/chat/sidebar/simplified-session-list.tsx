@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState
@@ -70,6 +71,7 @@ import {
 import { PortalRowMark } from './portal/portal-live-mark'
 import type { PortalWorktreeTag, PortalWorktreeTags } from './portal/portal-project-worktree-tags'
 import { buildRowStatusSegments, rowRunningStatusText, useTitleRevealMask } from './portal/portal-row-indicator'
+import { PortalSessionSelection } from './portal/portal-session-selection'
 import {
   $subagentPopoverTarget,
   isSubagentPopoverEligible,
@@ -84,7 +86,7 @@ import { NEW_SESSION_DRAFT_ID } from './provisional-chats'
 import { type OutsideDrop, ReorderableList, shellOwnsPress, useSortableBindings } from './reorderable-list'
 import { SessionActionsMenu, SessionContextMenu } from './session-actions-menu'
 import { SessionRowSlot } from './session-row-slots'
-import { sessionRowKey } from './simplified-session-identity'
+import { sessionOwnerKey, sessionRowKey, useAmbientOwnerConnectionId } from './simplified-session-identity'
 import { WINDOW_ROWS_AT, WindowedRows } from './windowed-rows'
 
 /** An agent card's cap: its most recent chats, stepped "Show more" (+10) and paired "Show less". */
@@ -609,7 +611,11 @@ function StoredSessionRow({
   // and its menus stand down (see the twin guard below). A provisional new-chat row only fronts its
   // own draft tab: it has no stored chat to drag, pin, label or delete until the first send
   // promotes it.
-  const carryable = !ambiguous && Boolean(row.id)
+  const selection = useContext(PortalSessionSelection)
+  const ambientOwner = useAmbientOwnerConnectionId()
+  const canSelect = !ambiguous && !row.archived && !searchContextParent && Boolean(row.id)
+  const bulkSelected = selection?.ids.has(sessionOwnerKey(row, row.id, ambientOwner)) ?? false
+  const carryable = !selection && !ambiguous && Boolean(row.id)
   const menu = useRowMenuPlacement()
 
   const actions = {
@@ -652,19 +658,27 @@ function StoredSessionRow({
       aria-current={selected ? 'page' : undefined}
       className="portal-session-row"
       data-working={liveTurn ? 'true' : undefined}
-      onClick={event =>
+      onClick={event => {
+        if (selection) {
+          if (canSelect && !selection.busy) {
+            selection.toggle(row)
+          }
+
+          return
+        }
+
         activateSessionRow({ event, navigate, onResumeSession: props.onResumeSession, row, surface })
-      }
+      }}
       // Alt+Up/Down moves the row a place, the keyboard's way to the order a drag makes.
       onKeyDown={
-        onMove &&
+        (selection ? undefined : onMove) &&
         ((event: KeyboardEvent<HTMLElement>) => {
           const step = MOVE_STEP[event.key]
 
           if (step && event.altKey) {
             event.preventDefault()
             event.stopPropagation()
-            onMove(step)
+            onMove?.(step)
           }
         })
       }
@@ -707,12 +721,22 @@ function StoredSessionRow({
                 pins: false
               }
             ),
-          reorderHandle: sortable?.dragHandleProps
+          reorderHandle: selection ? undefined : sortable?.dragHandleProps
         })
       }
       ref={attachRow}
     >
-      <SessionRowMark row={row} state={dotState} />
+      {selection && canSelect ? (
+        <input
+          aria-label={t.sidebar.selectChat(title)}
+          checked={bulkSelected}
+          className="mx-1 size-4 shrink-0 cursor-pointer"
+          disabled={selection.busy}
+          onChange={() => selection.toggle(row)}
+          onClick={event => event.stopPropagation()}
+          type="checkbox"
+        />
+      ) : <SessionRowMark row={row} state={dotState} />}
       {/* Wrappers with no box: a row no plugin decorates (or one it declines) keeps its geometry. */}
       <span className="contents" data-slot="session-row-leading">
         <SessionRowSlot area={SESSION_ROW_AREAS.leading} sessionId={sessionPinId(row)} />
@@ -777,7 +801,7 @@ function StoredSessionRow({
   const item = (
     <div
       className="portal-session-item"
-      data-actions={ambiguous ? undefined : ''}
+      data-actions={ambiguous || selection ? undefined : ''}
       data-branch-row={branchParent ? 'true' : undefined}
       data-dragging={sortable?.dragging || undefined}
       data-search-context-parent={searchContextParent ? 'true' : undefined}
@@ -786,7 +810,7 @@ function StoredSessionRow({
       style={sortable?.style}
     >
       {button}
-      {!ambiguous && (
+      {!ambiguous && !selection && (
         <Tooltip>
           <SessionActionsMenu {...actions} {...menu.placement} onOpenChange={menu.onOpenChange}>
             <TooltipTrigger asChild>
@@ -811,7 +835,7 @@ function StoredSessionRow({
   // still resolve the id into that owner before mutating, so offering them could delete/rename the
   // wrong machine's twin. `ambiguousSessionIds` normalizes untagged ambient and `local` to one owner,
   // so a search hit for the local row it shadows is never miscast as a twin (HADESK-608).
-  return ambiguous ? item : <SessionContextMenu {...actions}>{item}</SessionContextMenu>
+  return ambiguous || selection ? item : <SessionContextMenu {...actions}>{item}</SessionContextMenu>
 }
 
 /** A new chat that has not been sent yet: a real, selectable row under its agent,

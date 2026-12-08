@@ -13,6 +13,8 @@ import {
 } from 'react'
 
 import { $sessionTileDragging } from '@/components/pane-shell/tree/store'
+import { Button } from '@/components/ui/button'
+import { Codicon } from '@/components/ui/codicon'
 import { Sidebar, SidebarContent } from '@/components/ui/sidebar'
 import type { SessionInfo } from '@/hermes'
 import { useI18n } from '@/i18n'
@@ -64,7 +66,7 @@ import { SimplifiedAgentList } from '../simplified-agent-list'
 import { useBotModeLoaded } from '../simplified-bot-chat-row'
 import { SimplifiedNewSession } from '../simplified-new-session'
 import { SimplifiedPinnedSessions } from '../simplified-pinned-sessions'
-import { sessionRowKey } from '../simplified-session-identity'
+import { sessionOwnerKey, sessionRowKey, useAmbientOwnerConnectionId } from '../simplified-session-identity'
 import { type SessionListCap, SimplifiedSessionList } from '../simplified-session-list'
 import { useAgentSidebar } from '../use-agent-sidebar'
 import { agentKey, agentOwner, sessionAgentLabeler } from '../use-simplified-agents'
@@ -86,6 +88,7 @@ import {
 import { PortalPinnedEmpty } from './portal-pinned-empty'
 import { PortalSectionHeader } from './portal-section-header'
 import { filterPortalSessions, sortPortalSessions } from './portal-session-filter'
+import { PortalSessionSelection } from './portal-session-selection'
 import { PortalSidebarHead, PortalSidebarSearchField, usePortalSidebarSearch } from './portal-sidebar-head'
 import { PortalSidebarLiveRegion } from './portal-sidebar-live-region'
 import { PortalSubagentPopoverHost } from './portal-subagent-popover'
@@ -467,6 +470,12 @@ export function PortalSidebar(props: ComponentProps<typeof ChatSidebar>) {
     agentHasMore
   } = useAgentSidebar(props)
 
+  const ambientOwner = useAmbientOwnerConnectionId()
+  const selectionScope = JSON.stringify([activeConnection, activeProfile, ambientOwner, query, statusFilter, showArchived])
+  const [selection, setSelection] = useState<null | { scope: string; ids: Map<string, SessionInfo> }>(null)
+  const [archiving, setArchiving] = useState(false)
+  const selectionIds = !showArchived && selection?.scope === selectionScope ? selection.ids : null
+  useEffect(() => setSelection(null), [selectionScope])
   const searchBox = usePortalSidebarSearch(setQuery)
   const [sectionsEl, setSectionsEl] = useState<HTMLDivElement | null>(null)
   const [layoutMetrics, setLayoutMetrics] = useState({ agentsViewportHeight: 0, screenChromePx: 0, sectionsHeight: 0 })
@@ -891,10 +900,80 @@ export function PortalSidebar(props: ComponentProps<typeof ChatSidebar>) {
     )
   }
 
+  const selectedToArchive = selectionIds && [...selectionIds.values()].filter(row =>
+    !shared.ambiguousIds.has(row.id) && !archivedSessionIds.has(row.id) && !removedSessionIds.has(row.id)
+  )
+  const toggleSelection = (row: SessionInfo) => {
+    const key = sessionOwnerKey(row, row.id, ambientOwner)
+    setSelection(current => {
+      if (archiving || current?.scope !== selectionScope) {
+        return current
+      }
+
+      const ids = new Map(current.ids)
+
+      if (ids.has(key)) {
+        ids.delete(key)
+      } else {
+        ids.set(key, { ...row, connection_id: row.connection_id || ambientOwner || 'local' })
+      }
+
+      return { ...current, ids }
+    })
+  }
+  const archiveSelection = async () => {
+    if (archiving || !selectedToArchive?.length) {
+      return
+    }
+
+    setArchiving(true)
+
+    try {
+      // The single-row action snapshots pin state for rollback, so serialize these writes.
+      for (const row of selectedToArchive) {
+        await props.onArchiveSession(row.id, row)
+      }
+    } finally {
+      setSelection(null)
+      setArchiving(false)
+    }
+  }
+
   return (
     <Sidebar className="portal-sidebar" collapsible="none" data-tour="sessions-sidebar">
       <SidebarContent className="portal-sidebar-content">
-        <PortalSidebarHead search={searchBox} />
+        <PortalSidebarHead
+          search={searchBox}
+          selection={!showArchived && (
+            <Button
+              aria-label={t.sidebar.selectChats}
+              aria-pressed={Boolean(selectionIds)}
+              className="portal-sidebar-search-toggle"
+              disabled={archiving}
+              onClick={() => setSelection(selectionIds ? null : { scope: selectionScope, ids: new Map() })}
+              size="icon"
+              title={t.sidebar.selectChats}
+              variant="ghost"
+            >
+              <Codicon aria-hidden name="checklist" size="1rem" />
+            </Button>
+          )}
+        />
+        {selectionIds && (
+          <div className="flex items-center justify-between gap-1 px-2">
+            <Button disabled={archiving} onClick={() => setSelection(null)} size="sm" variant="ghost">
+              {t.common.cancel}
+            </Button>
+            <Button
+              disabled={archiving || !selectedToArchive?.length}
+              onClick={() => void archiveSelection()}
+              size="sm"
+              variant="outline"
+            >
+              {t.sidebar.archiveSelectedChats(selectedToArchive?.length ?? 0)}
+            </Button>
+          </div>
+        )}
         {/* One slot under the header: New chat's row, or the search field in its place while it is
             out — never both, so the sections below keep their place when search opens (HADESK-53).
             SimplifiedNewSession stays mounted (`hidden`) so its `session.new` agent claim survives
@@ -924,7 +1003,9 @@ export function PortalSidebar(props: ComponentProps<typeof ChatSidebar>) {
             {t.errors.genericFailure}
           </p>
         )}
-        {botModeLoaded ? <BotModeGroupChats query={query}>{sections}</BotModeGroupChats> : sections()}
+        <PortalSessionSelection.Provider value={selectionIds ? { busy: archiving, ids: selectionIds, toggle: toggleSelection } : null}>
+          {botModeLoaded ? <BotModeGroupChats query={query}>{sections}</BotModeGroupChats> : sections()}
+        </PortalSessionSelection.Provider>
         <PortalSidebarListStates
           empty={!searching && settled}
           error={Boolean(error)}

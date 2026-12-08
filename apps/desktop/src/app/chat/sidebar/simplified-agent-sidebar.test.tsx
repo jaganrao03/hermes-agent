@@ -1526,6 +1526,31 @@ describe('Portal sidebar', () => {
     }
   })
 
+  it('archives selected chats through their owners without opening or deleting them', async () => {
+    const archive = vi.fn()
+    const remove = vi.fn()
+    resume.mockClear()
+    $sessions.set([
+      makeSessionInfo({ connection_id: 'local', id: 'bulk-one', profile: 'default', title: 'Bulk one' }),
+      makeSessionInfo({ connection_id: 'local', id: 'bulk-two', profile: 'default', title: 'Bulk two' }),
+      makeSessionInfo({ connection_id: 'local', id: 'bulk-three', profile: 'default', title: 'Bulk three' })
+    ])
+    mount({ onArchiveSession: archive, onDeleteSession: remove })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bulk one' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Bulk two/ }))
+    expect(resume).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Session actions: Bulk three' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Archive 2 chats' }))
+
+    await waitFor(() => expect(archive).toHaveBeenCalledTimes(2))
+    expect(archive).toHaveBeenCalledWith('bulk-one', expect.objectContaining({ connection_id: 'local', profile: 'default' }))
+    expect(archive).toHaveBeenCalledWith('bulk-two', expect.objectContaining({ connection_id: 'local', profile: 'default' }))
+    expect(remove).not.toHaveBeenCalled()
+    expect(screen.queryByRole('checkbox', { name: 'Select Bulk three' })).toBeNull()
+  })
+
   it('gives an older FTS-only hit its full menu and routes each verb through the serving owner', async () => {
     const branch = vi.fn()
     const archive = vi.fn()

@@ -3474,7 +3474,10 @@ export const en: Translations = {
       working: 'Working',
       done: 'Done'
     },
-    markAllRead: 'Mark all as read'
+    markAllRead: 'Mark all as read',
+    selectChats: 'Select chats',
+    selectChat: title => `Select ${title}`,
+    archiveSelectedChats: count => (count === 1 ? 'Archive 1 chat' : `Archive ${count} chats`)
   },
 
   composer: {
