@@ -30,6 +30,7 @@ import {
   messageContentText,
   pickPrimaryPreviewTarget
 } from '@/components/assistant-ui/thread/content'
+import { FollowUpSuggestions } from '@/components/assistant-ui/thread/follow-up-suggestions'
 import { MessageHoverTime } from '@/components/assistant-ui/thread/message-hover-time'
 import { MESSAGE_PARTS_COMPONENTS } from '@/components/assistant-ui/thread/message-parts'
 import { ReactionPicker } from '@/components/assistant-ui/thread/message-reactions'
@@ -256,7 +257,31 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
   // the markdown part and the tiny status leaves — not the footer, the
   // preview block, or this root.
   const hasVisibleText = useAuiState(s => contentHasVisibleText(s.message.content))
-  const sessionId = useStore(useSessionView().$runtimeId)
+
+  // The gateway's own turn time for the latest user message, in Unix seconds.
+  // Only `timelineTimestamp` counts: createdAt falls back to *now* for a
+  // timestamp-less row, which would make every cached suggestion look stale.
+  const latestUserTimestamp = useAuiState(s => {
+    for (let index = s.thread.messages.length - 1; index >= 0; index -= 1) {
+      const message = s.thread.messages[index]
+
+      if (message.role !== 'user') {
+        continue
+      }
+
+      const value = (message.metadata?.custom as { timelineTimestamp?: unknown } | undefined)?.timelineTimestamp
+
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+    }
+
+    return undefined
+  })
+
+  const sessionView = useSessionView()
+  const sessionId = useStore(sessionView.$runtimeId)
+  const storedSessionId = useStore(sessionView.$storedId)
+  const followUpSessionId = storedSessionId || sessionId || ''
+  const followUpFallbackSessionId = storedSessionId && sessionId && storedSessionId !== sessionId ? sessionId : undefined
   // A folder or site card never collapses the turn's terminal rows.
   const approval = useStore(useMemo(() => sessionCommandApprovalPending(sessionId), [sessionId]))
 
@@ -364,6 +389,13 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
                 onBranchInNewChat={onBranchInNewChat}
               />
             )}
+          {!isInterim && hasVisibleText && responseTail && (
+            <FollowUpSuggestions
+              fallbackSessionId={followUpFallbackSessionId}
+              freshAfter={latestUserTimestamp}
+              sessionId={followUpSessionId}
+            />
+          )}
           {/* Last thing in the turn — under the action bar, the way Cursor ends a
           turn on its summary rather than burying it above the controls. */}
           <SettledChangedFiles />
