@@ -7,6 +7,8 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { onComposerInsertRequest } from '@/app/chat/composer/focus'
+import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '@/app/chat/composer/scope'
 import { toChatMessages } from '@/lib/chat-messages'
 import { toRuntimeMessage } from '@/lib/chat-runtime'
 import { $touchPointer } from '@/lib/touch-interaction'
@@ -42,7 +44,9 @@ function renderThread() {
 
   const rendered = render(
     <ThreadRuntime messages={messages()}>
-      <Thread />
+      <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, target: 'tile:quote-test' }}>
+        <Thread />
+      </ComposerScopeProvider>
     </ThreadRuntime>
   )
 
@@ -63,6 +67,26 @@ it.each(['desktop', 'touch'])(
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
   }
 )
+
+it.each(['desktop', 'touch'])('quotes only the selected reply into its %s composer', async (surface) => {
+  $touchPointer.set(surface === 'touch')
+  const insert = vi.fn()
+  const off = onComposerInsertRequest(insert)
+
+  try {
+    const { container } = renderThread()
+    const actions = container.querySelector(`.aui-message-actions-${surface}`) as HTMLElement
+
+    fireEvent.click(within(actions).getByRole('button', { name: 'Reply to message' }))
+    await waitFor(() => expect(insert).toHaveBeenCalledWith({
+      mode: 'block',
+      target: 'tile:quote-test',
+      text: 'Replying to Hermes:\n> The deployment is verified.\n\nMy reply:'
+    }))
+  } finally {
+    off()
+  }
+})
 
 it('Copy full response reads every assistant text segment in the group', async () => {
   const { clipboard, container } = renderThread()

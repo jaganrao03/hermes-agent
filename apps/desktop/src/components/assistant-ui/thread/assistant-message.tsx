@@ -1427,6 +1427,8 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const copy = t.assistant.thread
   const { reload: reloadMessage, disabled: reloadDisabled } = useActionBarReload()
   const touch = useStore($touchPointer)
+  const { target } = useComposerScope()
+  const replyDisabled = useAuiState(s => s.thread.isDisabled)
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const { enabled: reactionsEnabled, react, reactions: shownReactions } = useMessageReactions(messageId, 'assistant')
@@ -1462,6 +1464,24 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         onBranchInNewChat(messageId)
       }
     : undefined
+
+  const replyToMessage = () => {
+    const text = getMessageText()
+
+    if (!text.trim()) {
+      return
+    }
+
+    const quote = text.split('\n').map(line => `> ${line}`).join('\n')
+
+    requestComposerInsert(copy.replyTemplate(quote), { mode: 'block', target })
+  }
+
+  const replyButton = !replyDisabled && (
+    <TooltipIconButton onClick={replyToMessage} tooltip={copy.replyToMessage}>
+      <Codicon name="reply" />
+    </TooltipIconButton>
+  )
 
   const copyButton = (
     <CopyButton
@@ -1500,6 +1520,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
       >
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
+          {replyButton}
           {branchInNewChat && (
             <TooltipIconButton onClick={branchInNewChat} tooltip={copy.branchNewChat}>
               <GitForkIcon className="size-3.5" />
@@ -1518,6 +1539,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
+            {replyButton}
             {copyButton}
             <ActionsMenu
               ariaLabel={copy.moreActions}
@@ -1612,6 +1634,7 @@ const ReadAloudButton: FC<{ action: ReadAloudActionState }> = ({ action }) => {
 }
 
 const AssistantFooter: FC<MessageActionProps & { durationS?: number }> = ({ durationS, ...props }) => {
+  const { t } = useI18n()
   const footerRef = useRef<HTMLDivElement>(null)
   useResponseHover(footerRef)
 
@@ -1625,13 +1648,13 @@ const AssistantFooter: FC<MessageActionProps & { durationS?: number }> = ({ dura
         className="inline-flex h-6 items-center gap-1 text-xs text-muted-foreground"
         hideWhenSingleBranch
       >
-        <BranchPickerPrimitive.Previous className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-35">
+        <BranchPickerPrimitive.Previous aria-label={t.assistant.thread.previousResponse} className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-35">
           <Codicon name="chevron-left" size="0.875rem" />
         </BranchPickerPrimitive.Previous>
         <span className="tabular-nums">
           <BranchPickerPrimitive.Number /> / <BranchPickerPrimitive.Count />
         </span>
-        <BranchPickerPrimitive.Next className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-35">
+        <BranchPickerPrimitive.Next aria-label={t.assistant.thread.nextResponse} className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-35">
           <Codicon name="chevron-right" size="0.875rem" />
         </BranchPickerPrimitive.Next>
       </BranchPickerPrimitive.Root>
