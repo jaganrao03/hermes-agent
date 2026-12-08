@@ -15,6 +15,8 @@ import { usePaneTabKeyboard } from '@/components/ui/pane-tab-keyboard'
 import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
 import { useContributions } from '@/contrib/react/use-contributions'
 import type { Contribution } from '@/contrib/types'
+import { useDrawerSwipe } from '@/hooks/use-drawer-swipe'
+import { bindDrawerDragTarget } from '@/lib/drawer-drag'
 import { ESCAPE_PRIORITY, isTopEscapeLayer, pushEscapeLayer } from '@/lib/escape-layers'
 import { hostHas } from '@/lib/host-capabilities'
 import { $touchPointer } from '@/lib/touch-interaction'
@@ -29,7 +31,7 @@ import { useWindowControlsOverlap, windowControlsDragOverlap } from '../../geome
 import { $narrowOverlayPaneIds } from '../../narrow-overlay-state'
 import { NO_PANE_GROUP } from '../../pane-visibility'
 import { allPaneIds, findGroupOfPane, type LayoutNode } from '../model'
-import { $hiddenTreePanes, $layoutTree, $narrowViewport } from '../store'
+import { $hiddenTreePanes, $layoutTree, $narrowViewport, revealTreePane } from '../store'
 import { $routeCollapsedPanes } from '../store-route-collapse'
 
 import { KeepAlivePaneSlot, useStablePaneHosts } from './keep-alive-panes'
@@ -163,6 +165,14 @@ export function NarrowOverlays() {
   // the same way a docked zone does (TreeGroup's wcOverlap -> paddingTop plus
   // an absolute drag-region spacer so the band stays a window-drag target).
   const overlayRef = useRef<HTMLDivElement>(null)
+  const unbindDrag = useRef<(() => void) | undefined>(undefined)
+  const attachOverlay = useCallback((el: HTMLDivElement | null) => {
+    overlayRef.current = el
+    unbindDrag.current?.()
+    unbindDrag.current = el?.hasAttribute('data-session-drawer') ? bindDrawerDragTarget(el) : undefined
+  }, [])
+  useDrawerSwipe(narrow && !solo && hostHas('narrowOverlayChrome'))
+
   const outsidePress = useRef<{ id: number; x: number; y: number } | null>(null)
   const wcOverlap = useWindowControlsOverlap(overlayRef, reveal !== null)
   const wcDragOverlap = windowControlsDragOverlap(wcOverlap)
@@ -229,6 +239,11 @@ export function NarrowOverlays() {
 
       if (!id) {
         return
+      }
+
+      if (id === 'sessions' && detail?.mode === 'open' && hostHas('narrowOverlayChrome') &&
+          $hiddenTreePanes.get().has(id) && !$routeCollapsedPanes.get().has(id)) {
+        revealTreePane(id)
       }
 
       // Open actions can unhide a pane and dispatch before React paints that change.
@@ -396,8 +411,9 @@ export function NarrowOverlays() {
           data-glass-opaque=""
           data-narrow-overlay={revealed.id}
           data-narrow-overlay-side={sideOf(revealed)}
+          data-session-drawer={hostHas('narrowOverlayChrome') && zonePanes.some(pane => pane.id === 'sessions') ? '' : undefined}
           onMouseLeave={onMouseLeave}
-          ref={overlayRef}
+          ref={attachOverlay}
           style={overlayStyle({
             chatSidebar: zonePanes.some(pane => pane.id === 'sessions'),
             overlayWidth,

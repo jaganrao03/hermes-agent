@@ -97,6 +97,36 @@ const asNativeDesktop = () => {
   ;(window as unknown as { hermesDesktop?: unknown }).hermesDesktop = {}
 }
 
+it('follows a phone swipe into the sessions sheet and closes on a reverse swipe', () => {
+  asBrowserHost()
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches: query === '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn()
+  })))
+  const { container } = render(<NarrowOverlays />)
+  const panel = () => container.querySelector<HTMLElement>('[data-narrow-overlay="sessions"]')
+  const touch = (target: HTMLElement, type: string, x: number) => {
+    const point = { clientX: x, clientY: 200 }
+    fireEvent(target, new TouchEvent(type, {
+      bubbles: true, touches: type === 'touchend' ? [] : [point as Touch], changedTouches: [point as Touch]
+    }))
+  }
+  touch(container, 'touchstart', 100)
+  touch(container, 'touchmove', 180)
+  expect(panel()?.style.getPropertyValue('--drawer-drag')).toBe('0.308')
+  touch(container, 'touchend', 190)
+  expect(panel()?.style.getPropertyValue('--drawer-drag')).toBe('')
+  const drawer = panel()!
+  touch(drawer, 'touchstart', 160)
+  touch(drawer, 'touchmove', 70)
+  touch(drawer, 'touchend', 60)
+  act(() => vi.runOnlyPendingTimers())
+  expect(panel()).toBeNull()
+})
+
 describe('narrow overlay in native Desktop', () => {
   // A narrow native window keeps main's overlay: no full-window backdrop, so a
   // click outside a pinned overlay reaches the app under it and the overlay

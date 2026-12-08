@@ -97,9 +97,9 @@ const hasHorizontalIntent = (dx: number, dy: number) =>
  *   state, which keeps Escape, the titlebar Hide and ⌘B in charge of the same
  *   overlay.
  */
-export function useDrawerSwipe(): void {
+export function useDrawerSwipe(enabled = true): void {
   useEffect(() => {
-    if (!isCoarsePointer()) {
+    if (!enabled || !isCoarsePointer()) {
       return
     }
 
@@ -149,7 +149,13 @@ export function useDrawerSwipe(): void {
       dragging = false
 
       // `closing`: the overlay store only learns of the close a render later.
-      const open = !closing && $narrowOverlayPaneIds.get().size > 0
+      const overlays = $narrowOverlayPaneIds.get()
+      const open = !closing && overlays.has(SIDEBAR_PANE_ID)
+
+      if (!closing && overlays.size > 0 && !open) {
+        tracking = false
+        return
+      }
 
       lastDx = 0
       mode = open ? 'close' : 'open'
@@ -305,5 +311,5 @@ export function useDrawerSwipe(): void {
       window.removeEventListener('touchend', onTouchEnd)
       window.removeEventListener('touchcancel', cancel)
     }
-  }, [])
+  }, [enabled])
 }

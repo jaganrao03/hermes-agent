@@ -1696,6 +1696,30 @@ html[data-hermes-desktop-host='browser']:root[data-shell='portal'] [data-slot='g
   }
 }
 
+/* The compact browser's sessions panel tracks the thumb without a React render. */
+@property --drawer-drag {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
+@media (pointer: coarse) {
+  :root [data-narrow-overlay][data-session-drawer] {
+    translate: calc((var(--drawer-drag, 1) - 1) * 100%) 0;
+    touch-action: pan-y pinch-zoom;
+  }
+}
+
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  :root[data-shell='portal'] [data-narrow-overlay][data-session-drawer] {
+    animation: none;
+  }
+
+  :root:not([data-drawer-drag]) [data-narrow-overlay][data-session-drawer] {
+    transition: translate 180ms var(--portal-ease, ease-out);
+  }
+}
+
 @keyframes portal-scrim-in {
   from {
     opacity: 0;
