@@ -16,17 +16,10 @@ const { codeToHtml } = vi.hoisted(() => ({
   })
 }))
 
-vi.mock('shiki', () => ({
-  bundledLanguages: { text: 'text-loader', typescript: 'typescript-loader' },
-  getSingletonHighlighter: vi.fn(async () => ({
-    codeToHtml: (code: string) => codeToHtml(code),
-    getLoadedLanguages: () => ['text', 'typescript'],
-    loadLanguage: vi.fn(async () => undefined)
-  }))
-}))
-
-vi.mock('shiki/engine/oniguruma', () => ({
-  createOnigurumaEngine: vi.fn(() => ({}) as never)
+vi.mock('@/components/chat/shiki-engine', () => ({
+  BUNDLED_THEMES: new Set(['github-dark-dimmed', 'github-light-default']),
+  getHighlighterFor: vi.fn(async () => ({ codeToHtml })),
+  resolveLanguage: (language: string) => language
 }))
 
 import { highlightScope, SHIKI_COLOR_REPLACEMENTS, SHIKI_THEME } from '@/components/chat/shiki-config'

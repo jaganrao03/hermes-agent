@@ -1,14 +1,8 @@
 'use client'
 
 /**
- * The ONLY static importer of shiki (and through it the multi-MB shiki
- * language/theme/wasm bundle). Every consumer reaches this module through
- * `React.lazy(() => import('./shiki-block'))` — see `LazyShiki` in
- * shiki-highlighter.tsx — so the shiki chunk stays entirely off the
- * cold-start path and loads on the first highlighted code block instead.
- *
- * Do NOT import this module statically from anything the entry graph
- * reaches, or the chunk moves back into boot.
+ * Chat code blocks use the same lazy grammar chunks as diffs. The LRU
+ * and viewport gate stay outside the shared engine.
  *
  * Unlike the previous pass-through of `react-shiki`'s component, this module
  * is cache-aware: highlighted output is stored in a module-level LRU cache
@@ -19,11 +13,9 @@
  * starts.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { bundledLanguages, getSingletonHighlighter } from 'shiki'
-import type { BundledLanguage, BundledTheme, Highlighter } from 'shiki'
-import { createOnigurumaEngine } from 'shiki/engine/oniguruma'
 
 import { highlightScope, SHIKI_NO_COLOR_REPLACEMENTS, SHIKI_THEME } from '@/components/chat/shiki-config'
+import { BUNDLED_THEMES, getHighlighterFor, resolveLanguage } from '@/components/chat/shiki-engine'
 import { highlightCache, highlightCacheKey } from '@/components/chat/shiki-highlight-cache'
 
 import { PlainShiki } from './shiki-plain'
@@ -40,52 +32,24 @@ export interface CachedShikiBlockProps {
   colorReplacements?: Record<string, Record<string, string>>
 }
 
-function isLoadableLanguage(language: string): boolean {
-  return language === 'text' || language in bundledLanguages
-}
-
-let highlighterPromise: Promise<Highlighter> | null = null
-let loadedThemes = new Set<string>([SHIKI_THEME.dark, SHIKI_THEME.light])
-
-/**
- * Lazily-created shiki singleton, mirroring react-shiki's full bundle: only
- * the languages actually seen are loaded into it (the singleton is created
- * with the first block's language, later ones are `loadLanguage`d on demand;
- * override themes are `loadTheme`d the same way). Unknown languages are left
- * unloaded and fall through to shiki's plain-text handling, as before.
- */
 async function highlightToHtml(
   language: string,
   code: string,
   theme: { dark: string; light: string },
   colorReplacements: Record<string, Record<string, string>>
 ): Promise<string> {
-  if (!highlighterPromise) {
-    highlighterPromise = getSingletonHighlighter({
-      // Only bundled languages are ever passed here (isLoadableLanguage
-      // guards both call sites), so the cast is safe.
-      langs: isLoadableLanguage(language) ? [language as BundledLanguage] : [],
-      themes: [SHIKI_THEME.dark, SHIKI_THEME.light],
-      engine: createOnigurumaEngine(import('shiki/wasm'))
-    })
+  const lang = resolveLanguage(language)
+
+  if (lang === 'text') {
+    return plainTextHtml(code)
   }
 
-  const highlighter = await highlighterPromise
-
-  if (isLoadableLanguage(language) && !highlighter.getLoadedLanguages().includes(language)) {
-    await highlighter.loadLanguage(language as BundledLanguage)
-  }
-
-  const missingThemes = [theme.dark, theme.light].filter(name => !loadedThemes.has(name))
-
-  if (missingThemes.length > 0) {
-    await highlighter.loadTheme(...(missingThemes as BundledTheme[]))
-    missingThemes.forEach(name => loadedThemes.add(name))
-  }
+  const highlighter = await getHighlighterFor(lang)
+  const themes = BUNDLED_THEMES.has(theme.dark) && BUNDLED_THEMES.has(theme.light) ? theme : SHIKI_THEME
 
   return highlighter.codeToHtml(code, {
-    lang: language,
-    themes: { dark: theme.dark, light: theme.light },
+    lang,
+    themes,
     defaultColor: 'light-dark()',
     colorReplacements
   })

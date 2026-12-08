@@ -7,8 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * scratch on the main thread. The content-keyed cache must make a remount of
  * an unchanged block a cache hit — ZERO highlighter calls.
  *
- * shiki itself is mocked (jsdom cannot run the oniguruma wasm engine); the
- * mock counts `codeToHtml` invocations, which is the cost we are guarding.
+ * The engine is mocked to isolate caching from tokenization; the mock counts `codeToHtml` invocations, which is the cost we are guarding.
  */
 const { codeToHtml } = vi.hoisted(() => ({
   codeToHtml: vi.fn((code: string) => {
@@ -18,17 +17,10 @@ const { codeToHtml } = vi.hoisted(() => ({
   })
 }))
 
-vi.mock('shiki', () => ({
-  bundledLanguages: { typescript: 'typescript-loader', text: 'text-loader' },
-  getSingletonHighlighter: vi.fn(async () => ({
-    codeToHtml: (code: string) => codeToHtml(code),
-    getLoadedLanguages: () => ['text', 'typescript'],
-    loadLanguage: vi.fn(async () => undefined)
-  }))
-}))
-
-vi.mock('shiki/engine/oniguruma', () => ({
-  createOnigurumaEngine: vi.fn(() => ({}) as never)
+vi.mock('@/components/chat/shiki-engine', () => ({
+  BUNDLED_THEMES: new Set(['github-dark-dimmed', 'github-light-default']),
+  getHighlighterFor: vi.fn(async () => ({ codeToHtml })),
+  resolveLanguage: (language: string) => language
 }))
 
 import CachedShikiBlock from '@/components/chat/shiki-block'
