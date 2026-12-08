@@ -119,14 +119,24 @@ class DeliveryTarget:
     # deliver() can report {success: False, error: unknown_platform} instead
     # of silently misrouting to local files.
     unknown_platform: Optional[str] = None
+    # "session:<name>" appends to one durable session in the transcript store
+    # instead of leaving the box. Routed as LOCAL, but handled separately.
+    session_key: Optional[str] = None
 
     @classmethod
     def parse(cls, target: str, origin: Optional[SessionSource] = None) -> "DeliveryTarget":
-        """Parse "origin" | "local" | "<platform>" | "<platform>:<chat_id>[:<thread_id>]"."""
+        """Parse "origin" | "local" | "session:<name>" | "<platform>" | "<platform>:<chat_id>[:<thread_id>]"."""
         target = target.strip()
         if target.lower() == "origin":
             return (cls(platform=origin.platform, chat_id=origin.chat_id, thread_id=origin.thread_id, is_origin=True)
                     if origin else cls(platform=Platform.LOCAL, is_origin=True))
+        # Alerts land in the app's own transcript rather than a chat platform.
+        if target.lower().startswith("session:"):
+            key = target.split(":", 1)[1].strip()
+            if key:
+                return cls(platform=Platform.LOCAL, session_key=key, is_explicit=True)
+            return cls(platform=Platform.LOCAL, unknown_platform=target)
+
         # Platform names are case-insensitive; chat/thread ids keep case. Unknown platforms ->
         # LOCAL for routing but preserve the raw target so deliver() reports
         # unknown_platform instead of silently saving locally.
@@ -142,6 +152,8 @@ class DeliveryTarget:
         """Convert back to string format."""
         if self.is_origin:
             return "origin"
+        if self.session_key is not None:
+            return f"session:{self.session_key}"
         if self.unknown_platform is not None:
             return self.unknown_platform
         if self.platform == Platform.LOCAL:
@@ -191,7 +203,9 @@ class DeliveryRouter:
                                                "error": "target previously confirmed unreachable"}
                 continue
             try:
-                if target.platform == Platform.LOCAL:
+                if target.session_key is not None:
+                    result = self._deliver_to_session(target.session_key, content, job_id, job_name)
+                elif target.platform == Platform.LOCAL:
                     result = self._deliver_local(content, job_id, job_name, metadata)
                 else:
                     result = await self._deliver_to_platform(target, content, metadata)
@@ -206,6 +220,23 @@ class DeliveryRouter:
                                                 reason=f"{dead_kind}: {str(e)[:120]}")
                 results[target.to_string()] = {"success": False, "error": str(e)}
         return results
+
+    def _deliver_to_session(self, session_key: str, content: str, job_id: Optional[str],
+                            job_name: Optional[str]) -> dict[str, Any]:
+        """Append the output to the named session inside Hermes' own transcript store.
+
+        This is the "Alert" lane: the job's output stays on the box as a message in
+        a conversation the webapp, desktop, and CLI already render, so a phone
+        reaches it by opening the app instead of a third-party chat.
+        """
+        if _is_silence_narration(content):
+            return {"skipped": "silence"}
+
+        # Imported lazily: gateway.delivery is imported by the scheduler before the
+        # agent package is guaranteed to be on the path.
+        from agent.alerts_session import append_alert
+
+        return append_alert(content, job_name=job_name or session_key, job_id=job_id)
 
     def _deliver_local(self, content: str, job_id: Optional[str], job_name: Optional[str],
                        metadata: Optional[dict[str, Any]]) -> dict[str, Any]:
