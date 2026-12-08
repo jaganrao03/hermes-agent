@@ -80,6 +80,25 @@ const POST_PLAYBACK_ECHO_WINDOW_MS = 3_000
  *  capture can hold audio from this long before the trip. */
 const BARGE_ECHO_WINDOW_MS = 5_000
 
+/** Bare interjections STT returns for room noise — "Oh.", "Mm.", "Mm-hmm.",
+ *  "Huh?". A wake-started or auto-reopened take hears the room, not the user,
+ *  so these are silence: re-listen instead of submitting a turn. Deliberate
+ *  short answers ("No.", "Yes.", "Okay.") are NOT in this set. */
+const FILLER_UTTERANCE =
+  /^(?:m{1,4}|h*m+|u+h+|u+m+|a+h+|o+h+|e+h+|e+r+|huh|who|mm+h*mm+|uh+huh)$/i
+
+function isFillerUtterance(transcript: string): boolean {
+  // Punctuation and spacing are not speech: "." or "Mm..." is noise, not a turn.
+  const bare = transcript.replace(/[^\p{L}\p{N}]+/gu, '')
+
+  if (bare.length < 2) {
+    return true
+  }
+
+  return FILLER_UTTERANCE.test(bare)
+}
+
+
 /** A take whose transcript is reply audio that was audible just before the
  *  take heard it (its tail over speakers), not something the user said. Only
  *  text whose playback actually started counts (voice-audible-speech), and
@@ -323,10 +342,10 @@ export function useVoiceConversation({
             return
           }
 
-          // Silence, or the reply's own tail heard by a take that opened right
-          // after it finished playing over speakers (same echo guard as a barge
-          // capture): re-listen instead of submitting.
-          if (!transcript || heardOwnReply(transcript, result, takeEndedAt)) {
+          // Silence, filler noise ("Oh.", "Mm."), or the reply's own tail heard
+          // by a take that opened right after it finished playing over speakers
+          // (same echo guard as a barge capture): re-listen instead of submitting.
+          if (!transcript || isFillerUtterance(transcript) || heardOwnReply(transcript, result, takeEndedAt)) {
             if (enabledRef.current) {
               pendingStartRef.current = true
             }
@@ -569,7 +588,8 @@ export function useVoiceConversation({
           return
         }
 
-        if (!transcript) {
+        // Silence or filler noise ("Oh.", "Mm."): re-listen, never submit it.
+        if (!transcript || isFillerUtterance(transcript)) {
           resumeListening()
 
           return

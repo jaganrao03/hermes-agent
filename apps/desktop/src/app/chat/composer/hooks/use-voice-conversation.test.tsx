@@ -243,6 +243,60 @@ describe('useVoiceConversation full-duplex barge-in', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('no, do it differently'))
   })
 
+  it.each(['Mm.', 'Oh.', 'Huh?', 'Mm-hmm.', '.'])(
+    'treats a barge capture transcribed as %j as noise, not a turn',
+    async transcript => {
+      const { hook, onSubmit } = renderConversation({ transcript })
+
+      await act(async () => {
+        await hook.result.current.start()
+      })
+      await enterThinking(hook)
+      await waitFor(() => expect(monitorCalls.length).toBeGreaterThan(0))
+
+      const monitor = monitorCalls.at(-1)
+
+      act(() => {
+        monitor?.onSpeech(false)
+      })
+
+      hook.rerender({ busy: false })
+
+      await act(async () => {
+        monitor?.onUtterance?.(new Blob(['x'], { type: 'audio/webm' }))
+      })
+
+      // Only the opening turn ever reached onSubmit — the noise was dropped.
+      await new Promise(resolve => window.setTimeout(resolve, 50))
+      expect(onSubmit).toHaveBeenCalledTimes(1)
+      expect(onSubmit).not.toHaveBeenCalledWith(transcript)
+    }
+  )
+
+  it('still submits a deliberate short answer ("No.")', async () => {
+    const { hook, onSubmit } = renderConversation({ transcript: 'No.' })
+
+    await act(async () => {
+      await hook.result.current.start()
+    })
+    await enterThinking(hook)
+    await waitFor(() => expect(monitorCalls.length).toBeGreaterThan(0))
+
+    const monitor = monitorCalls.at(-1)
+
+    act(() => {
+      monitor?.onSpeech(false)
+    })
+
+    hook.rerender({ busy: false })
+
+    await act(async () => {
+      monitor?.onUtterance?.(new Blob(['x'], { type: 'audio/webm' }))
+    })
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('No.'))
+  })
+
   it('does not interrupt when speech trips during playback (turn already done)', async () => {
     const { hook, onInterrupt } = renderConversation()
 
