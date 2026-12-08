@@ -27,7 +27,13 @@ function bridge(replies: Array<string | null>) {
   return api
 }
 
-const focus = () => window.dispatchEvent(new Event('focus'))
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+
+async function focus() {
+  await settle()
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+}
 
 let guard: { stop: () => void } | null = null
 
@@ -71,7 +77,24 @@ describe('bundle freshness guard', () => {
     expect(api.paths[0]).toContain('loaded=index-old.js')
     expect(reload).not.toHaveBeenCalled()
 
-    focus()
+    await focus()
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
+  it('defers the upgrade while work is in progress', async () => {
+    pageWithEntry('/assets/index-old.js')
+    const api = bridge(['index-new.js'])
+    const reload = vi.fn()
+    let idle = false
+    guard = createBundleFreshness(api, { canReload: () => idle, reload })
+    await vi.waitFor(() => expect(api.paths).toHaveLength(1))
+
+    await focus()
+    await vi.waitFor(() => expect(api.paths).toHaveLength(2))
+    expect(reload).not.toHaveBeenCalled()
+
+    idle = true
+    await focus()
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
@@ -83,8 +106,8 @@ describe('bundle freshness guard', () => {
     guard = createBundleFreshness(api, { reload })
     await vi.waitFor(() => expect(api.paths).toHaveLength(1))
 
-    focus()
-    focus()
+    await focus()
+    await focus()
     await new Promise(resolve => setTimeout(resolve, 20))
 
     expect(reload).not.toHaveBeenCalled()
@@ -110,7 +133,7 @@ describe('bundle freshness guard', () => {
 
     guard = createBundleFreshness(api, { reload })
     await vi.waitFor(() => expect(api.paths).toHaveLength(1))
-    focus()
+    await focus()
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
 
     guard.stop()
@@ -154,7 +177,7 @@ describe('bundle freshness guard', () => {
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalled())
     expect(reload).not.toHaveBeenCalled()
 
-    focus()
+    await focus()
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 })

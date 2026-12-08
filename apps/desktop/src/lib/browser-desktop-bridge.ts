@@ -3,6 +3,7 @@ import { externalUrlTarget, LOCAL_CONNECTION_ID } from '@hermes/shared'
 import type { HermesApiRequest } from '@/global'
 import { createBrowserAmbientCue } from '@/lib/browser-ambient-cue'
 import { BROWSER_BRIDGE_STUBS } from '@/lib/browser-bridge-stubs'
+import { createBundleFreshness } from '@/lib/browser-bundle-freshness'
 import { createBrowserClientLogs } from '@/lib/browser-client-logs'
 import { createBrowserClipboardBridge } from '@/lib/browser-clipboard'
 import { createBrowserCloudBridge } from '@/lib/browser-cloud'
@@ -38,7 +39,10 @@ import { announceWebappWindow, createBrowserWindowOpener, sessionWindowTarget } 
 import { createBrowserZoom } from '@/lib/browser-zoom'
 import { shellCopy } from '@/lib/shell-copy'
 import { failDesktopBoot } from '@/store/boot'
-import { $connection } from '@/store/session'
+import { $composerAttachments, $composerDraft } from '@/store/composer'
+import { $confirmRequest } from '@/store/confirm'
+import { $busy, $connection } from '@/store/session'
+import { $sessionStates } from '@/store/session-states'
 import { secondaryWindowOwnerRoute, windowProfileOverride } from '@/store/windows'
 
 import { resolveGatewayVersion } from '../../electron/gateway-version'
@@ -365,6 +369,21 @@ export function installBrowserDesktopBridge(): boolean {
   window.hermesDesktop = bridge
   document.documentElement.dataset.hermesDesktopHost = 'browser'
   installBrowserNotifications(bootstrap.basePath, currentProfile)
+  const freshness = createBundleFreshness(api, {
+    canReload: () =>
+      !$busy.get() &&
+      !$composerDraft.get().trim() &&
+      !$composerAttachments.get().length &&
+      !$confirmRequest.get() &&
+      !document.activeElement?.matches('input, textarea, [contenteditable]:not([contenteditable="false"])') &&
+      !Object.values($sessionStates.get()).some(state => state.busy || state.awaitingResponse || state.turnLive),
+    indexPath: `${bootstrap.basePath}/`
+  })
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) {
+      freshness.stop()
+    }
+  })
 
   return true
 }

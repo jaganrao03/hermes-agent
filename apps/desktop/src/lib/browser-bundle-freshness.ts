@@ -34,6 +34,7 @@ export interface BundleFreshnessBridge {
 export interface BundleFreshnessOptions {
   /** The SPA document's own URL, read when the backend has no build route yet. */
   indexPath?: string
+  canReload?: () => boolean
   reload?: () => void
   storage?: Storage
 }
@@ -61,6 +62,8 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
   const reload = options.reload ?? (() => window.location.reload())
   const storage = options.storage ?? safeSessionStorage()
   let strikes = 0
+  let lastCandidate: null | string = null
+  let checking = false
   let stopped = false
 
   const reloadAllowed = () => {
@@ -100,13 +103,14 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
   }
 
   const check = async () => {
-    if (stopped || document.visibilityState !== 'visible') {
+    if (stopped || checking || document.visibilityState !== 'visible') {
       return
     }
 
-    const served = await readServedAsset(api, indexPath, report())
+    checking = true
+    const served = await readServedAsset(api, indexPath, report()).finally(() => { checking = false })
 
-    if (stopped || !served) {
+    if (stopped || !served || document.visibilityState !== 'visible') {
       return
     }
 
@@ -116,13 +120,14 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
       return
     }
 
-    strikes += 1
+    strikes = lastCandidate === served ? strikes + 1 : 1
+    lastCandidate = served
 
-    if (strikes < STRIKES_REQUIRED || !reloadAllowed()) {
+    if (strikes < STRIKES_REQUIRED || !reloadAllowed() || options.canReload?.() === false) {
       return
     }
 
-    stopped = true
+    stop()
     rememberReload()
     reload()
   }
@@ -132,16 +137,15 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
 
   window.addEventListener('focus', kick)
   document.addEventListener('visibilitychange', kick)
+  const stop = () => {
+    stopped = true
+    window.clearInterval(timer)
+    window.removeEventListener('focus', kick)
+    document.removeEventListener('visibilitychange', kick)
+  }
   kick()
 
-  return {
-    stop: () => {
-      stopped = true
-      window.clearInterval(timer)
-      window.removeEventListener('focus', kick)
-      document.removeEventListener('visibilitychange', kick)
-    }
-  }
+  return { stop }
 }
 
 /** The entry module the server serves now: the JSON build route when this backend has it,

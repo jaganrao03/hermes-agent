@@ -8,16 +8,19 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import threading
 import time
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from hermes_cli.dashboard_auth.request_utils import _http_origin
 from hermes_cli.web_server_surface import policy, private_launch
+from hermes_cli.webapp import webapp_dist_dir
 from hermes_cli.web_session_sockets import (
     BatchTicketParseError, GATEWAY_SOCKET, HOST_TERMINAL_SOCKET, MAX_BATCH_TICKET_BODY_BYTES,
     PLUGIN_SOCKET, RELAY_SOCKET, SPEAK_STREAM_SOCKET, TRANSCRIBE_STREAM_SOCKET,
@@ -38,6 +41,20 @@ SESSION_TOKEN_OWNER = {"user_id": "legacy-token-owner", "provider": "session-tok
 def _require_private_webapp(request: Request) -> None:
     if not private_launch(request.app.state):
         raise HTTPException(404, "Private Webapp window handoff is unavailable")
+
+
+_ENTRY_ASSET = re.compile(r'type="module"[^>]*src="[^"]*?assets/([A-Za-z0-9_.-]+\.js)"')
+
+
+@router.get("/api/webapp/build")
+def webapp_build(request: Request) -> JSONResponse:
+    """Name the hashed entry on disk, not the one in an old phone tab."""
+    dist = getattr(request.app.state, "web_dist", None) or webapp_dist_dir(Path(__file__).resolve().parents[2])
+    try:
+        match = _ENTRY_ASSET.search((Path(dist) / "index.html").read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError):
+        match = None
+    return JSONResponse({"asset": match[1] if match else None}, headers={"Cache-Control": "no-store"})
 
 
 @router.websocket("/api/host-terminal")
