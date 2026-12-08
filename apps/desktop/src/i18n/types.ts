@@ -3169,6 +3169,14 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     files: string
     folder: string
     images: string
+    usageSession: string
+    usageToday: string
+    usageOffPeak: string
+    usageLimits: string
+    usageLimitsRefresh: string
+    usageLimitsLoading: string
+    usageLimitsError: string
+    usageLimitsNone: string
     pasteImage: string
     url: string
     promptSnippets: string

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { bindDrawerDragTarget, drawerDragProgress, publishDrawerDrag, releaseDrawerDrag } from './drawer-drag'

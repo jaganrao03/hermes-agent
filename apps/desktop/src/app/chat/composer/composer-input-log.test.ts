@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { composerKeyLogEnabled, describeComposerKeyDown, noteComposerKeyEvent, resetComposerKeyLog } from './composer-input-log'

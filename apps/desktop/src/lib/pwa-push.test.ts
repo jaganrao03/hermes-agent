@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { enablePwaPush, pushDeviceCount, sendTestPwaPush, stopPresence } from './pwa-push'
