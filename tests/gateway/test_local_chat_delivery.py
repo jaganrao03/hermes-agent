@@ -199,13 +199,14 @@ async def test_a_classic_cli_resume_with_no_heartbeat_leaves_the_tick_to_the_pol
 @pytest.mark.parametrize('viewer', [False, True], ids=['unviewed', 'viewed'])
 @pytest.mark.parametrize('delivery', ['origin', 'session:digest'])
 async def test_cron_result_for_a_local_chat_is_a_note_not_a_turn(tmp_path, monkeypatch, live_adapters, viewer, delivery):
+    from cron import legacy_session
     from cron import scheduler_delivery as sd
     from tests.gateway.test_session_end_delegations import _record_turns
     from tests.gateway.test_unviewed_completion_notes import _target
     runner, authority, ref, actor = await _local(tmp_path, monkeypatch)
     if viewer:
         authority.sessions[ref.session_id].subscribers['viewer'] = actor
-    monkeypatch.setitem(sd._LEGACY_SESSION_CHATS, 'session:digest', ref.session_id)
+    monkeypatch.setitem(legacy_session.CHAT_IDS, 'session:digest', ref.session_id)
     job = {'id': 'j1', 'name': 'digest', 'deliver': delivery,
            'origin': {'platform': 'local', 'chat_id': ref.session_id}}
     # The ticker delivers from its own thread; the owner admits on its loop.
@@ -226,9 +227,10 @@ async def test_cron_result_for_a_local_chat_is_a_note_not_a_turn(tmp_path, monke
 
 @pytest.mark.asyncio
 async def test_legacy_cron_result_for_a_missing_chat_does_not_reroute(tmp_path, monkeypatch):
+    from cron import legacy_session
     from cron import scheduler_delivery as sd
     runner, authority, ref, _ = await _local(tmp_path, monkeypatch)
-    missing = sd._LEGACY_SESSION_CHATS['session:digest']
+    missing = legacy_session.CHAT_IDS['session:digest']
     job = {'id': 'j1', 'deliver': 'session:digest',
            'origin': {'platform': 'local', 'chat_id': ref.session_id}}
 

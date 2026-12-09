@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import logging
 import os
 import threading
@@ -20,10 +19,9 @@ from typing import Any, List, Optional
 
 from gateway.inbound_reply_context import record_cron_delivery, recording_cron_delivery
 from gateway.outbound.targets import unknown_platform_error
-from cron import inbox as _inbox
+from cron import inbox as _inbox, legacy_session
 
 
-# Log-record parity with the origin module.
 logger = logging.getLogger("cron.scheduler")
 
 
@@ -49,13 +47,6 @@ _HOME_TARGET_PRIORITY = (
 
 # Back-compat: primary env var -> previous name, consulted when the primary is unset.
 _LEGACY_HOME_TARGET_ENV_VARS = {"QQBOT_HOME_CHANNEL": "QQ_HOME_CHANNEL"}
-
-# Keep the IDs of the two chats seeded by the pre-port scheduler. A missing chat
-# must be reported by its profile's gateway, not created or routed elsewhere.
-_LEGACY_SESSION_CHATS = {
-    f"session:{lane}": f"local-{hashlib.sha256(seed).hexdigest()}"
-    for lane, seed in (("alerts", b"hermes-alerts-session"), ("digest", b"hermes-alerts-session:digest"))
-}
 
 
 def _resolve_cron_surface_mode(pconfig, logical_platform_name: str) -> str:
@@ -450,7 +441,8 @@ def resolve_cron_destination(
     bot through an exact route on the parsed chat; when none serves it the error names the install.
     A bare token for such a platform whose home is saved in config.yaml is that saved home, so its error
     is the skipped-home one ``all``/``origin`` add to *skipped* (:func:`_note_unloaded_homes`): one per home."""
-    target = _resolve_single_delivery_target(job, deliver_value, from_broadcast=from_broadcast, skipped=skipped)
+    target = legacy_session.target(deliver_value) or _resolve_single_delivery_target(
+        job, deliver_value, from_broadcast=from_broadcast, skipped=skipped)
     platform_name = str(target["platform"] if target else deliver_value.split(":", 1)[0]).strip()
     if not _unloaded.moved_platform_hint(platform_name) or (target and _preflight.shared_route_serves(target)):
         return target, None
@@ -670,8 +662,6 @@ def _resolve_single_delivery_target(
         return None
     if _inbox.is_inbox_token(deliver_value):
         return _inbox.target_for(job, lambda: _resolve_single_delivery_target(job, "origin", skipped=skipped))
-    if chat_id := _LEGACY_SESSION_CHATS.get(deliver_value.lower()):
-        return {"platform": "local", "chat_id": chat_id, "thread_id": None, "_resolved_from": "legacy_session"}
     room_address = parse_room_deliver_token(deliver_value)
     if room_address is not None:
         return resolve_room_target(job, room_address)

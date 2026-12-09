@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from hermes_cli._startup_fast import project_root_str
 from hermes_cli.dashboard_auth.request_utils import _http_origin
 from hermes_cli.web_server_surface import policy, private_launch
 from hermes_cli.webapp import webapp_dist_dir
@@ -49,7 +50,7 @@ _ENTRY_ASSET = re.compile(r'type="module"[^>]*src="[^"]*?assets/([A-Za-z0-9_.-]+
 @router.get("/api/webapp/build")
 def webapp_build(request: Request) -> JSONResponse:
     """Name the hashed entry on disk, not the one in an old phone tab."""
-    dist = getattr(request.app.state, "web_dist", None) or webapp_dist_dir(Path(__file__).resolve().parents[2])
+    dist = getattr(request.app.state, "web_dist", None) or webapp_dist_dir(Path(project_root_str()))
     try:
         match = _ENTRY_ASSET.search((Path(dist) / "index.html").read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError):
