@@ -2027,6 +2027,7 @@ export interface BotRelayDeliverResult {
   message: string
   reply?: string | null
   retry_admission_id?: string | null
+  display_only?: true | null
   error?: string | null
   reason?: string | null
   target_state?: 'idle' | 'working' | 'waiting_approval' | 'waiting_clarify' | 'paused' | null
@@ -5851,6 +5852,7 @@ export interface CanonicalBotDeliverParams {
   session_id?: string | null
   author?: Record<string, unknown> | null
   notification_category?: string | null
+  display_only?: boolean | null
 }
 export interface CanonicalBotCancelParams {
   profile?: string | null

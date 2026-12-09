@@ -49,9 +49,9 @@ def _noted_descriptor(row):
     payload = (row or {}).get('payload', {})
     local = payload.get('local_automation_v1')
     if local is not None:
-        return local if _producer(local['identity']) in _NOTED_PRODUCERS | _ALWAYS_NOTED else None
+        return local if local.get('cron_note') or _producer(local['identity']) in _NOTED_PRODUCERS | _ALWAYS_NOTED else None
     native = (payload.get('native_text_v1') or {}).get('automation')
-    return native if native is not None and _producer(native['identity']) in _NATIVE_NOTED else None
+    return native if native is not None and (native.get('cron_note') or _producer(native['identity']) in _NATIVE_NOTED) else None
 
 
 def noted_completion(row):
@@ -121,8 +121,9 @@ async def note_if_unviewed(authority, ref, row):
     if descriptor is None:
         return None
     from gateway.session_runtime_workers import tracked_write
-    if (live is None or (live.subscribers and _producer(descriptor['identity']) not in _ALWAYS_NOTED)
-            or _wakes_unviewed_parent(authority, ref.session_id, live, descriptor)):
+    cron_note = descriptor.get('cron_note') is True
+    if not cron_note and (live is None or (live.subscribers and _producer(descriptor['identity']) not in _ALWAYS_NOTED)
+                          or _wakes_unviewed_parent(authority, ref.session_id, live, descriptor)):
         # The claim left a closed row closed for a note; the turn reopens it as any first turn does.
         await reopen_for_turn(authority, ref)
         return None
@@ -131,16 +132,24 @@ async def note_if_unviewed(authority, ref, row):
     metadata = {'completion_note': sorted(set(descriptor.get('identities') or ()) | {descriptor['identity']})}
     metadata.update({key: descriptor[key] for key in ('display_text', 'notification_category', 'plugin_card')
                      if key in descriptor})
+    body = row['payload']['text']
+    kind = descriptor.get('display_kind', 'internal_notification')
+    if cron_note:
+        # Reuse the display-only card surface with no directive. Future model
+        # turns see the factual placeholder, never the report's untrusted text.
+        metadata.update(display_text=body, plugin_card={
+            'plugin_id': 'core/cron', 'card_id': row['admission_id'],
+        })
+        body, kind = '[A scheduled report was displayed.]', 'plugin_card'
     target = _physical_target(authority, ref.session_id)
     # Keyed by its admission: a claim is never replayed, and this keeps a write retry exact.
     await tracked_write(authority, partial(
-        authority_persistence(authority).messages.append_completion_note, target, row['admission_id'], row['payload']['text'],
-        descriptor.get('display_kind', 'internal_notification'), metadata))
+        authority_persistence(authority).messages.append_completion_note, target, row['admission_id'], body, kind, metadata))
     refresh = getattr(authority.runner, '_refresh_agent_cache_message_count', None)
-    if refresh is not None:  # the owner's own row: a cached agent stays, as after a turn's writes
+    if live is not None and refresh is not None:  # a cached agent stays, as after a turn's writes
         await refresh(live.route, target)
-    if 'plugin_card' in descriptor:  # viewers attached now paint it; a later one hydrates the row
-        card = {**descriptor['plugin_card'], 'text': descriptor['display_text']}
+    if live is not None and 'plugin_card' in metadata:  # a later viewer hydrates the persisted row
+        card = {**metadata['plugin_card'], 'text': metadata['display_text']}
         live.event_stream.publish(ref.session_id, card, event_type='plugin.card')
     authority.pending_results[row['admission_id']] = {'result': {'final_response': '', 'messages': []}, 'usage': {}}
     return ''

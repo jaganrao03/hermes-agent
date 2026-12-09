@@ -32,11 +32,12 @@ def test_failure_lane_is_admitted_as_a_diagnostic_note(monkeypatch):
 
     calls = []
     monkeypatch.setattr(warning_notifications, 'warning_notifications_enabled', lambda *_: True)
-    monkeypatch.setattr(session_cron, 'deliver_to_local_chat', lambda *a, **kw: calls.append((a, kw)))
-    job = {'id': 'probe', 'deliver': 'local', 'failure_deliver': 'session:alerts', 'wrap_response': False}
-    assert _deliver_result(job, 'explicit synthetic diagnostic', for_failure=True) is None
+    monkeypatch.setattr(session_cron, 'deliver_to_named_session', lambda *a, **kw: calls.append((a, kw)))
+    job = {'id': 'probe', 'execution_id': 'test-run', 'deliver': 'local',
+           'failure_deliver': 'session:alerts', 'wrap_response': False}
+    assert _deliver_result(job, 'explicit synthetic diagnostic', adapters={}, for_failure=True) is None
     assert len(calls) == 1
     (_, chat_id, text), kwargs = calls[0]
     assert chat_id == 'local-8d0394c22b9f2d10c934837e35a55930becc7393846a2c26d052d860a28c1a3c'
     assert text == 'explicit synthetic diagnostic'
-    assert kwargs == {'diagnostic': True}
+    assert kwargs == {'request_id': '["probe", "test-run", "session:alerts", true]', 'diagnostic': True}

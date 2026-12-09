@@ -201,27 +201,36 @@ async def test_a_classic_cli_resume_with_no_heartbeat_leaves_the_tick_to_the_pol
 async def test_cron_result_for_a_local_chat_is_a_note_not_a_turn(tmp_path, monkeypatch, live_adapters, viewer, delivery):
     from cron import legacy_session
     from cron import scheduler_delivery as sd
+    from gateway.session_authority import SessionAuthority
     from tests.gateway.test_session_end_delegations import _record_turns
     from tests.gateway.test_unviewed_completion_notes import _target
+    schedule = SessionAuthority._schedule
     runner, authority, ref, actor = await _local(tmp_path, monkeypatch)
     if viewer:
         authority.sessions[ref.session_id].subscribers['viewer'] = actor
+    if delivery == 'session:digest':
+        monkeypatch.setattr(SessionAuthority, '_schedule', schedule)  # named routes wait for the note
     monkeypatch.setitem(legacy_session.CHAT_IDS, 'session:digest', ref.session_id)
     job = {'id': 'j1', 'name': 'digest', 'deliver': delivery,
            'origin': {'platform': 'local', 'chat_id': ref.session_id}}
     # The ticker delivers from its own thread; the owner admits on its loop.
+    turns = _record_turns(runner)
     error = await asyncio.to_thread(sd._deliver_result, job, 'CRON_RESULT_j1',
                                     adapters=runner.adapters if live_adapters else None,
                                     loop=asyncio.get_running_loop())
     assert error is None
-    turns = _record_turns(runner)
-    await authority._drain(ref)
+    if delivery == 'origin':
+        await authority._drain(ref)
     assert turns == [], 'the finished result must not cost a model turn'
     [row] = _admissions(authority, ref, 'CRON_RESULT_j1')
     assert row.outcome == 'completed'
     [note] = [m for m in transcript_rows(authority.persistence, _target(runner, authority, ref))
-              if 'CRON_RESULT_j1' in str(m.get('content'))]
-    assert note['role'] == 'user' and note['display_metadata']['completion_admission'] == row.admission_id
+              if (m.get('display_metadata') or {}).get('completion_admission') == row.admission_id]
+    if delivery == 'session:digest':
+        assert note['display_metadata']['display_text'] == 'CRON_RESULT_j1'
+        assert 'CRON_RESULT_j1' not in note['content']
+    else:
+        assert note['role'] == 'user' and 'CRON_RESULT_j1' in note['content']
     assert 'summarize for the chat' not in note['content'], 'no model framing on a note'
 
 

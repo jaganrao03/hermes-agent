@@ -73,6 +73,7 @@ class CanonicalBotDeliverParams(Params):
     session_id: str | None = None
     author: dict[str, JsonValue] | None = None
     notification_category: str | None = None
+    display_only: bool | None = None
 
 
 class CanonicalBotCancelParams(Params):

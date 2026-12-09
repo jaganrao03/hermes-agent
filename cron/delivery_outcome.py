@@ -112,7 +112,19 @@ def _send_notice_now(notice_id: str) -> None:
     """Script jobs have no gateway draining the queue: claim and send only this notice.
     Terminal rows and concurrent gateway claims still fence duplicate sends."""
     from cron import scheduler
-    from cron.delivery_queue import drain
+    from cron.delivery_queue import drain, get_status
+    from cron.scheduler_delivery import _resolve_delivery_targets
+    from gateway.session_cron import owner_for_home
+    from hermes_constants import get_hermes_home
+
+    # A direct sender must not claim a named-lane notice and then wait for the owner to
+    # drain its own claim. Leave it pending so the owner can claim it normally instead.
+    row = get_status(notice_id)
+    if row and row["status"] == "pending" and owner_for_home(get_hermes_home()) is None:
+        import json
+        targets = _resolve_delivery_targets(json.loads(row["job_json"]), for_failure=True)
+        if targets and all(target.get("_named_session_lane") for target in targets):
+            return
 
     def send(job, text, for_failure):
         # The notice's own key, not the run's: a restart-safe worker re-queues a send keyed by the

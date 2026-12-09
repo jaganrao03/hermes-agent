@@ -4,6 +4,7 @@ Public callers name a persisted job, never supply agent policy or arbitrary jobs
 The ordinary admission ledger owns execution; the scheduler owns final delivery.
 """
 import asyncio
+from concurrent.futures import CancelledError
 from contextvars import ContextVar
 from dataclasses import asdict, replace
 import json
@@ -40,7 +41,7 @@ def owner_for_home(home):
     return None
 
 
-async def _admit_local_delivery(authority, chat_id, text, metadata):
+async def _admit_local_delivery(authority, chat_id, text, metadata, *, request_id=None, replay=None):
     from gateway.config import Platform
     from gateway.session_authorities import owner_scope
     from gateway.session_automation import admit_route_wake
@@ -48,7 +49,11 @@ async def _admit_local_delivery(authority, chat_id, text, metadata):
     from gateway.session_route_recovery import mountable, restore_routed_session
     with owner_scope(authority):
         live = authority.sessions.get(chat_id)
-        if live is None and mountable(authority, chat_id):
+        if metadata.get('cron_note'):
+            if live and live.source and live.source.platform != Platform.LOCAL:
+                raise AuthorityRefusal('admission_conflict')  # named routes never follow a handoff
+            restore_local_session(authority, chat_id)
+        elif live is None and mountable(authority, chat_id):
             # A messaging conversation a reminder set from the app names (gateway/session_detached.py),
             # not mounted (a restart): it mounts off the chat, or on it when the chat names it again.
             restore_routed_session(authority, chat_id)
@@ -59,7 +64,8 @@ async def _admit_local_delivery(authority, chat_id, text, metadata):
         # conversation's own turn there.
         adapter = (local_adapter_map(authority)[Platform.LOCAL] if source.platform == Platform.LOCAL
                    else authority.runner._adapter_for_source(source))
-        return await admit_route_wake(authority.runner, adapter, source, text, 'cron', metadata)
+        return await admit_route_wake(authority.runner, adapter, source, text, 'cron', metadata,
+                                      request_id=request_id, replay=replay)
 
 
 def deliver_to_local_chat(home, chat_id, text, *, diagnostic=False):
@@ -78,6 +84,40 @@ def deliver_to_local_chat(home, chat_id, text, *, diagnostic=False):
     except (AuthorityRefusal, KeyError, TimeoutError) as exc:  # unknown chat, refused admission, stalled owner
         return f"local chat {chat_id}: delivery not confirmed: {exc!r}"
     return None if admitted else f"local chat {chat_id}: delivery refused: the chat has no committed route"
+
+
+async def _settle_named_delivery(authority, chat_id, text, request_id, diagnostic):
+    """An admission is not proof of delivery; the owner completes it after the note write."""
+    from gateway.session_automation import AdmissionReplay
+
+    metadata = {'cron_note': True, **({'notification_category': 'diagnostic'} if diagnostic else {})}
+    replay = AdmissionReplay()
+    async with asyncio.timeout(55):
+        admitted = await _admit_local_delivery(authority, chat_id, text, metadata,
+                                               request_id=request_id, replay=replay)
+        if not admitted or replay.admission_id is None:
+            return 'no committed local route'
+        admissions = authority_persistence(authority).admissions
+        while True:
+            row = await asyncio.to_thread(admissions.get, admission_id=replay.admission_id)
+            if row is None:
+                return 'admission no longer available'
+            if row.status == 'terminal':
+                return None if row.outcome == 'completed' else f'note did not complete ({row.outcome})'
+            await asyncio.sleep(0.25)
+
+
+def deliver_to_named_session(home, chat_id, text, *, request_id, diagnostic=False):
+    """Confirm this profile's FIFO committed a note, never use an outbound adapter."""
+    owner = owner_for_home(home)
+    if owner is None:
+        return 'no gateway owns this profile in this process'
+    authority, loop = owner
+    try:
+        return asyncio.run_coroutine_threadsafe(
+            _settle_named_delivery(authority, chat_id, text, request_id, diagnostic), loop).result(timeout=60)
+    except (AuthorityRefusal, CancelledError, KeyError, TimeoutError) as exc:
+        return f'note delivery not confirmed: {exc!r}'
 
 
 def current_execution():

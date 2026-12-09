@@ -35,6 +35,7 @@ class AdmissionReplay:
     so such a wake never queues its text anywhere."""
     created: bool | None = None
     existing_only: bool = False
+    admission_id: str | None = None
 
 
 _EXISTING_ONLY = GateRefusal('not_found', field='request_id', detail='no admission of this identity exists to replay')
@@ -383,6 +384,14 @@ def automation_notification_metadata(metadata):
     return {'notification_category': category} if category == 'diagnostic' else {}
 
 
+def cron_note_metadata(metadata):
+    if 'cron_note' not in metadata:
+        return {}
+    if metadata['cron_note'] is not True:
+        raise AuthorityRefusal('invalid_params')
+    return {'cron_note': True}
+
+
 _DISPLAY_TEXT_LIMIT = 2000
 
 
@@ -415,7 +424,7 @@ def automation_display_metadata(metadata):
 _AUTOMATION_METADATA = frozenset({'gateway_session_key', 'gateway_session_id', 'automation_identities',
     'turn_author', 'notification_origin', 'original_trigger_message_id', 'notification_category',
     'display_kind', 'display_text', 'gateway_proven_session_id', 'gateway_completion_ids', 'heartbeat_tick',
-    'completion_wakes_parent', 'completion_resumes_parent', 'requester_user_id', 'plugin_card'})
+    'completion_wakes_parent', 'completion_resumes_parent', 'requester_user_id', 'plugin_card', 'cron_note'})
 
 
 def admission_display(payload):
@@ -535,7 +544,7 @@ def snapshot_automation(authority, adapter, event, identity):
             or set(event.metadata) - _AUTOMATION_METADATA):
         raise AuthorityRefusal('invalid_params')
     notification = (automation_notification_metadata(event.metadata) | automation_display_metadata(event.metadata)
-                    | _tick_metadata(event.metadata))
+                    | _tick_metadata(event.metadata) | cron_note_metadata(event.metadata))
     entry = _owner(runner, event, authority)
     from gateway.session_detached import detached_route_of
     if event.source.platform == Platform.LOCAL or detached_route_of(event.source):
@@ -651,6 +660,7 @@ def snapshot_local_automation(authority, adapter, event, identity, entry):
                   'route': entry.session_key, 'target': entry.session_id}
     descriptor.update(automation_notification_metadata(event.metadata))
     descriptor.update(automation_display_metadata(event.metadata))
+    descriptor.update(cron_note_metadata(event.metadata))
     descriptor.update(_tick_metadata(event.metadata))
     if 'completion_wakes_parent' in event.metadata:
         # A failed async delegation: the parent must act on it, so it runs as a turn even when no viewer
@@ -760,6 +770,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
         replaced[:] = [replaces] if created and replaces is not None else []
         if replay is not None:
             replay.created = created
+            replay.admission_id = row.admission_id
         return admission_row(row)
     return await tracked_write(authority, admit, then=admitted, ordered=True,
                                after=partial(authority._schedule_admitted, ref))

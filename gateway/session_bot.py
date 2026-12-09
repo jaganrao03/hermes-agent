@@ -484,7 +484,7 @@ def _result(authority, record):
         status, reply = _admission_outcome(authority, record['admission_id'], record)
         if status == 'failed' and (record.get('retry') or {}).get('refused') == 'cancelled':
             status = 'cancelled'  # its sender withdrew it (``session_bot_cancel``); its retry never ran
-    if status == 'settled' and not reply:
+    if status == 'settled' and not reply and not record.get('display_only'):
         from gateway.session_bot_outcome import forgotten_reply
         reply = forgotten_reply(authority, current, record) or ''
     error = reason = None
@@ -500,7 +500,8 @@ def _result(authority, record):
     return {k: v for k, v in dict(status=status, delivery_id=record['delivery_id'],
         profile_home=record['profile_home'], session_id=record['session_id'],
         admission_id=record['admission_id'], message=record['message'], reply=reply,
-        retry_admission_id=retry_id, error=error, reason=reason).items() if v is not None}
+        retry_admission_id=retry_id, error=error, reason=reason,
+        display_only=True if record.get('display_only') else None).items() if v is not None}
 
 
 def _failure(authority, admission_id):
@@ -553,7 +554,7 @@ def _retry_eligible(authority, record):
     admission SETTLED ``failed`` with a committed result whose error classifies transient (429/5xx/
     context overflow). queued/started/unknown admissions never qualify — unknown execution is never
     replayed — and the retry itself is never retried."""
-    if (record.get('retry') or {}).get('refused') or _retry_admission(authority, record):
+    if record.get('display_only') or (record.get('retry') or {}).get('refused') or _retry_admission(authority, record):
         return False
     store = authority_persistence(authority)
     row = store.admissions.get(admission_id=record['admission_id'])
@@ -787,21 +788,22 @@ async def deliver(connection, params):
     return {**answer, 'target_state': bot_chat_state(connection.authority, answer['session_id'])}
 
 
-def _require_same_delivery(record, actor, message, author, category):
-    """A delivery id names one delivery: the same message, principal, author and category (the
+def _require_same_delivery(record, actor, message, author, category, display_only=False):
+    """A delivery id names one message, principal, author, display mode and category (the
     mailbox writer's identity), whether its receipt is admission-backed or refused."""
     from gateway.owner_identity import same_owner
     if (record['message'] != message or not same_owner(record['principal_id'], actor.subject)
             or record.get('author') != author
-            or record.get('notification_category', 'result') != category):
+            or record.get('notification_category', 'result') != category
+            or record.get('display_only', False) != display_only):
         raise AuthorityRefusal('admission_conflict')
 
 
 def _delivery_params(authority, actor, params):
-    """``(home, key, message, author, category)`` of one ``deliver``/``settle`` request: the
+    """``(home, key, message, author, category, display_only)`` of one ``deliver``/``settle`` request: the
     delivery's full identity, validated the same way for both verbs."""
     home = _home(authority, actor, params.get('profile'))
-    if set(params) - {'id', 'profile', 'message', 'session_id', 'author', 'notification_category'}:
+    if set(params) - {'id', 'profile', 'message', 'session_id', 'author', 'notification_category', 'display_only'}:
         raise AuthorityRefusal('invalid_params')
     from gateway.session_automation import automation_notification_metadata
     notification = automation_notification_metadata(params)
@@ -820,7 +822,10 @@ def _delivery_params(authority, actor, params):
     author = parse_turn_author(params.get('author'))
     if params.get('author') is not None and (not isinstance(params['author'], dict) or author is None):
         raise AuthorityRefusal('invalid_params')
-    return home, key, message, author, category
+    display_only = params.get('display_only', False)
+    if not isinstance(display_only, bool) or (display_only and author is not None):
+        raise AuthorityRefusal('invalid_params')
+    return home, key, message, author, category, display_only
 
 
 def _refused_answer(record):
@@ -845,8 +850,8 @@ async def _receipt_answer(authority, actor, home, record, identity, retry_path=N
 
 async def _deliver(connection, params):
     authority, actor = connection.authority, connection.actor
-    home, key, message, author, category = _delivery_params(authority, actor, params)
-    identity = (message, author, category)
+    home, key, message, author, category, display_only = _delivery_params(authority, actor, params)
+    identity = (message, author, category, display_only)
     authority._require_admission_open()
     async with mailbox_lock(authority):
         root, record = await read_receipt(home, key)
@@ -868,7 +873,7 @@ async def _deliver(connection, params):
             if pinned != entry.session_id and not _moved_aside_by_this_door(authority, holder, pinned):
                 raise AuthorityRefusal('admission_conflict')
             return await _admit(authority, actor, home, root, key, message, ref, live, entry, author=author,
-                                notification_category=category)
+                                notification_category=category, display_only=display_only)
         except AuthorityRefusal as exc:
             raise await _held_by_another_writer(home, key, exc) or exc
 
@@ -899,15 +904,16 @@ async def _settle(connection, params):
     ``session:submit`` principal of the profile can settle an id it never delivered: the trust
     ``deliver`` already grants it over that id."""
     authority, actor = connection.authority, connection.actor
-    home, key, message, author, category = _delivery_params(authority, actor, params)
+    home, key, message, author, category, display_only = _delivery_params(authority, actor, params)
     async with mailbox_lock(authority):
         _, record = await read_receipt(home, key)
         if record is None:
             record = _not_sent_record(authority, actor, home, key, message, author, category)
+            if display_only:
+                record['display_only'] = True
             await write_receipt(home, record)
             logging.getLogger(__name__).info('Bot Chat delivery %s settled as not sent (%s)', key, record['reason'])
-        _require_same_delivery(record, actor, message, author, category)
-        answer = await _receipt_answer(authority, actor, home, record, (message, author, category))
+        answer = await _receipt_answer(authority, actor, home, record, (message, author, category, display_only))
         if answer is None:
             raise AuthorityRefusal('unknown_execution')
         return answer
@@ -956,7 +962,7 @@ async def _held_by_another_writer(home, key, exc):
 
 
 async def _admit(authority, actor, home, root, key, message, ref, live, entry, author=None, legacy=None,
-                 notification_category='result'):
+                 notification_category='result', display_only=False):
     from gateway.session_automation import automation_notification_metadata
     notification = automation_notification_metadata({'notification_category': notification_category})
     path = root / f'{key}.json'
@@ -964,6 +970,8 @@ async def _admit(authority, actor, home, root, key, message, ref, live, entry, a
         message_id='bot:' + key, metadata={'gateway_session_key': live.route,
                                          'gateway_session_id': entry.session_id})
     event.metadata.update(notification)
+    if display_only:
+        event.metadata['cron_note'] = True
     if author is not None:
         event.metadata['turn_author'] = dict(author)
     # Pin the physical target before committing. A process death in this
@@ -971,6 +979,8 @@ async def _admit(authority, actor, home, root, key, message, ref, live, entry, a
     record = dict(legacy or {}, delivery_id=key, profile_home=str(home), session_id=ref.session_id,
         principal_id=actor.subject, message=message, status='ambiguous')
     record.update(notification)
+    if display_only:
+        record['display_only'] = True
     if 'session:operator' in actor.capabilities:
         record['operator'] = True  # admitted on operator access: its one retry keeps it (``_maybe_retry``)
     if author is not None:

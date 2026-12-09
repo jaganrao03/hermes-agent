@@ -441,8 +441,14 @@ def resolve_cron_destination(
     bot through an exact route on the parsed chat; when none serves it the error names the install.
     A bare token for such a platform whose home is saved in config.yaml is that saved home, so its error
     is the skipped-home one ``all``/``origin`` add to *skipped* (:func:`_note_unloaded_homes`): one per home."""
-    target = legacy_session.target(deliver_value) or _resolve_single_delivery_target(
-        job, deliver_value, from_broadcast=from_broadcast, skipped=skipped)
+    platform, _, lane = deliver_value.partition(":")
+    if platform.lower() == "session":
+        target = legacy_session.target(deliver_value)
+        if target is None:
+            return None, f"unknown local session lane '{lane}'; use session:alerts or session:digest"
+        target["_named_session_lane"] = deliver_value.lower()
+        return target, None
+    target = _resolve_single_delivery_target(job, deliver_value, from_broadcast=from_broadcast, skipped=skipped)
     platform_name = str(target["platform"] if target else deliver_value.split(":", 1)[0]).strip()
     if not _unloaded.moved_platform_hint(platform_name) or (target and _preflight.shared_route_serves(target)):
         return target, None
@@ -662,6 +668,7 @@ def _resolve_single_delivery_target(
         return None
     if _inbox.is_inbox_token(deliver_value):
         return _inbox.target_for(job, lambda: _resolve_single_delivery_target(job, "origin", skipped=skipped))
+
     room_address = parse_room_deliver_token(deliver_value)
     if room_address is not None:
         return resolve_room_target(job, room_address)
@@ -790,9 +797,16 @@ def bot_chat_message(job: dict, content: str) -> str:
     )
 
 
+def bot_chat_mirror_text(content: str) -> str:
+    """Display text, not the legacy instruction-bearing inbound turn."""
+    from gateway.platforms.base import BasePlatformAdapter
+    _, text = BasePlatformAdapter.extract_media(content)
+    return "Scheduled report\n\n" + _redact_cron_payload((text or "").strip(), "bot-chat mirror")
+
+
 def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
-                         for_failure: bool = False) -> Optional[str]:
-    """Admit job output to the target profile's authority as a real inbound Bot Chat turn.
+                         for_failure: bool = False, display_only: bool = False) -> Optional[str]:
+    """Admit output to the target authority as a note (mirror) or an explicit Bot Chat turn.
 
     None means the target's durable receipt is settled (or a failure notice was recorded as
     ``suppressed`` — a durable disposition, never a send — and flagged on the job); anything
@@ -812,7 +826,7 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
 
     job_id = job.get("id", "?")
     profile_label = profile or "(own)"
-    message = bot_chat_message(job, content)
+    message = bot_chat_mirror_text(content) if display_only else bot_chat_message(job, content)
     try:
         source_home = get_hermes_home().resolve()
         home = (get_profile_dir(profile) if profile else source_home).resolve()
@@ -845,17 +859,24 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
             try:
                 owner = find_canonical_live_owner(home)
             except ValueError:  # the target's gateway is down or starting: not a disposition
-                return park(job, key, content, home, target, for_failure=for_failure, why="target profile not running")
+                return park(job, key, message if display_only else content, home, target, for_failure=for_failure,
+                             why="target profile not running", display_only=display_only)
             if owner is None:
                 return f"bot-chat delivery to profile '{profile_label}' unverified: no canonical Bot Chat"
             try:  # A failure notice rides as ``diagnostic`` so the target's reply stays muted.
                 receipt = deliver_to_live_owner(home, owner, message, delivery_id=key,
-                    **({"notification_category": "diagnostic"} if for_failure else {}))
+                    **({"notification_category": "diagnostic"} if for_failure else {}),
+                    **({"display_only": True} if display_only else {}))
             except Exception as exc:
                 if (why := deferrable_failure(exc)) is None:
                     raise  # possibly admitted: keeps the unverified outcome
-                return park(job, key, content, home, target, for_failure=for_failure, why=why)
-        if (receipt["message"] != message
+                return park(job, key, message if display_only else content, home, target, for_failure=for_failure,
+                            why=why, display_only=display_only)
+        # A pre-upgrade receipt for this same run remains authoritative. Check
+        # the old payload, but do not resend it under a new delivery identity.
+        existing_mode = receipt.get("display_only", False)
+        expected = bot_chat_message(job, content) if display_only and not existing_mode else message
+        if (receipt["message"] != expected or (existing_mode and not display_only)
                 or receipt.get("notification_category", "result") != ("diagnostic" if for_failure else "result")):
             raise ValueError("delivery id already belongs to a different payload")
         status = receipt["status"]
@@ -888,7 +909,7 @@ def _normalize_deliver_value(deliver) -> str:
 # configured home chat_id (_expand_routing_tokens); ``bot-chat`` is NOT in ``all`` (costs a turn).
 _ROUTING_TOKENS = frozenset({"all"})
 
-# Pseudo-platform: deliver output as a real inbound turn into a profile's "Bot Chat" (not a mirror).
+# Pseudo-platform: an explicit Bot Chat target starts a turn unless paired with a Telegram topic.
 # ``bot-chat`` = own profile; ``bot-chat:<name>`` = named profile on THIS machine.
 BOT_CHAT_PLATFORM = "bot-chat"
 # Bot Chat is the TUI/Desktop transcript, so its warning policy is display.platforms.tui.
@@ -1001,12 +1022,13 @@ def _resolve_delivery_targets(
             if kept is None:
                 seen[key] = target
                 targets.append(target)
-            elif (
+            else:
+                if lane := target.get("_named_session_lane"):
+                    kept["_named_session_lane"] = lane
                 # Keep origin/origin_fallback/home provenance regardless of broadcast token order.
-                _MIRROR_PROVENANCE_RANK.get(str(target.get("_resolved_from") or ""), 0)
-                > _MIRROR_PROVENANCE_RANK.get(str(kept.get("_resolved_from") or ""), 0)
-            ):
-                kept["_resolved_from"] = target.get("_resolved_from")
+                if (_MIRROR_PROVENANCE_RANK.get(str(target.get("_resolved_from") or ""), 0)
+                        > _MIRROR_PROVENANCE_RANK.get(str(kept.get("_resolved_from") or ""), 0)):
+                    kept["_resolved_from"] = target.get("_resolved_from")
     return targets
 
 
@@ -1820,7 +1842,8 @@ def _deliver_result(
     """Deliver job output to the configured target(s). With ``adapters``/``loop`` (gateway
     running) the live adapter is tried first (E2EE rooms can't use the standalone HTTP path), then
     standalone fallback. ``for_failure=True`` routes failure-category notices through the job's
-    ``failure_deliver`` override when present (NS-788). Returns None on success, else an error."""
+    ``failure_deliver`` override when present (NS-788). Returns an error only on refusal;
+    check ``last_delivery_queued`` for a durable handoff that has not delivered yet."""
     job.pop("_bot_chat_delivery_receipts", None)
     job.pop("_notification_all_targets_suppressed", None)
     skipped: list = []
@@ -1837,13 +1860,27 @@ def _deliver_result(
     # job's own attempt: a worker's script may dispatch another job in-process (`hermes cron run`),
     # and that nested delivery must not be keyed under the outer execution id.
     external_execution = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER", "")
-    if (external_execution and adapters is None
-            and external_execution == str(job.get("execution_id") or "")
-            and any(target["platform"] not in (BOT_CHAT_PLATFORM, ROOM_PLATFORM, _inbox.INBOX_PLATFORM) for target in targets)):
+    execution_id = str(job.get("execution_id") or "")
+    named_targets = [target for target in targets if target.get("_named_session_lane")]
+    needs_owner = False
+    if execution_id and adapters is None and len(named_targets) == len(targets):
+        from gateway.session_cron import owner_for_home
+        from hermes_constants import get_hermes_home
+        needs_owner = owner_for_home(get_hermes_home()) is None
+    external_send = (external_execution and external_execution == execution_id and
+                     any(target["platform"] not in (BOT_CHAT_PLATFORM, ROOM_PLATFORM, _inbox.INBOX_PLATFORM)
+                         for target in targets))
+    if adapters is None and (external_send or needs_owner):
         from cron.delivery_queue import enqueue_and_wait, get_status
         _record_delivery_verification(job, [])
-        error = enqueue_and_wait(external_execution, job, content, for_failure=for_failure)
-        delivery_status = get_status(external_execution)
+        error = enqueue_and_wait(execution_id, job, content, for_failure=for_failure)
+        delivery_status = get_status(execution_id)
+        if named_targets and not error and delivery_status and delivery_status["status"] in {"pending", "delivering"}:
+            # A deferred send is neither a refusal nor proof of delivery. Keep the execution
+            # fence so the drain can settle the same run without sending a failure notice.
+            job["last_delivery_queued"] = {"canonical": {
+                "status": delivery_status["status"], "execution_id": execution_id}}
+            return None
         if delivery_status and delivery_status["status"] == "suppressed":
             job["_notification_all_targets_suppressed"] = True
         from cron.jobs import get_job
@@ -1923,6 +1960,7 @@ def _deliver_result(
     delivery_errors = list(skipped)
     reached = 0  # targets that received the text (bot chat / room / local count when error-free)
     suppressed_targets = 0  # local: `job` is snapshotted into durable deferred records mid-loop
+    topic_mirror = any(t["platform"] == "telegram" and t.get("thread_id") for t in targets)
     for target in targets:
         # A failure notice for a platform that hides warning notifications is a suppressed
         # disposition, not a send; requested (non-failure) results are never gated.
@@ -1933,7 +1971,8 @@ def _deliver_result(
             continue
         # Bot Chat owns admission; never concurrently resume a live owner's transcript.
         if target["platform"] == BOT_CHAT_PLATFORM:
-            bot_chat_error = _deliver_to_bot_chat(job, content, target["chat_id"], for_failure=for_failure)
+            bot_chat_error = _deliver_to_bot_chat(job, content, target["chat_id"], for_failure=for_failure,
+                                                   **({"display_only": True} if topic_mirror else {}))
             suppressed_targets += job.pop("_notification_all_targets_suppressed", False)
             receipt = None
             if bot_chat_error:
@@ -1951,6 +1990,23 @@ def _deliver_result(
                            if target["platform"] == ROOM_PLATFORM else _inbox.file_run(job, mirror_text))
             delivery_errors.extend([store_error] if store_error else [])
             reached += not store_error
+            continue
+        if lane := target.get("_named_session_lane"):
+            from gateway.session_cron import deliver_to_named_session
+            from hermes_constants import get_hermes_home
+            import json
+            import uuid
+            from gateway.response_filters import is_intentional_silence_response
+            if not mirror_text or is_intentional_silence_response(mirror_text):
+                suppressed_targets += 1
+                continue
+            run_id = job.get("execution_id") or job.setdefault("_named_session_run_id", uuid.uuid4().hex)
+            local_error = deliver_to_named_session(get_hermes_home(), target["chat_id"], mirror_text,
+                request_id=json.dumps([job["id"], run_id, lane, for_failure]), diagnostic=for_failure)
+            if local_error:
+                delivery_errors.append(f"{lane}: {local_error}")
+            else:
+                reached += 1
             continue
         if target["platform"] == "local":
             from gateway.session_cron import deliver_to_local_chat

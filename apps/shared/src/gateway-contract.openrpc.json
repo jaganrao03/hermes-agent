@@ -7842,6 +7842,19 @@
             "default": null,
             "title": "Retry Admission Id"
           },
+          "display_only": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Only"
+          },
           "error": {
             "anyOf": [
               {
@@ -8485,6 +8498,18 @@
             ],
             "default": null,
             "title": "Notification Category"
+          },
+          "display_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Only"
           }
         },
         "required": [

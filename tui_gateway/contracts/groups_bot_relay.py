@@ -676,6 +676,7 @@ class BotRelayDeliverResult(Result):
     message: str
     reply: str | None = None
     retry_admission_id: str | None = None
+    display_only: Literal[True] | None = None
     error: str | None = None
     reason: str | None = None
     # The target Bot Chat's live state at answer time (``gateway/session_bot_state.py``); never stored.

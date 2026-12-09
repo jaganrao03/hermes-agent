@@ -130,3 +130,37 @@ def test_cron_tracks_real_canonical_receipt(canonical_bot, phase):
         assert job['_bot_chat_delivery_receipts']['bot-chat:(own)']['status'] == 'settled'
         assert _deliver_to_bot_chat(job, content, '') is None
     assert len(owned_rows()) == 1
+
+
+def test_topic_mirror_reaches_real_bot_owner_without_a_second_turn(canonical_bot, monkeypatch):
+    from bots.live_delivery import read_delivery_result
+    from cron import scheduler_delivery as sd
+
+    bot = canonical_bot
+    content = 'CRON_DISPLAY_ONLY_PROBE'
+    job = {'id': 'owned-cron', 'name': 'Mirror check', 'execution_id': 'one-note',
+           'deliver': 'telegram:-1001234:25,bot-chat'}
+    # The Telegram adapter is not exercised here. Keep its real resolved target
+    # but stop before transport: only the Bot Chat owner socket can be dialed.
+    attempted = []
+    def skip_telegram(_job, target, **_kwargs):
+        attempted.append(target)
+    monkeypatch.setattr(sd, '_prepare_target_delivery', skip_telegram)
+    error = sd._deliver_result(job, content)
+    assert job.get('_bot_chat_delivery_receipts'), error
+    assert [(t['platform'], str(t['thread_id'])) for t in attempted] == [('telegram', '25')]
+    key = job['_bot_chat_delivery_receipts']['bot-chat:(own)']['delivery_id']
+    assert read_delivery_result(bot.home, key)['status'] == 'queued'
+    calls = len(bot.model.requests)
+    bot.model.release.set()
+    wait_for(lambda: (read_delivery_result(bot.home, key) or {}).get('status') == 'settled')
+    receipt = read_delivery_result(bot.home, key)
+    assert receipt['display_only'] is True and receipt['reply'] == ''
+    assert len(bot.model.requests) == calls
+    with closing(sqlite3.connect(f'file:{bot.home / "state.db"}?mode=ro', uri=True)) as db:
+        [(body, kind, metadata)] = db.execute(
+            'SELECT content, display_kind, display_metadata FROM messages WHERE session_id=? AND display_metadata LIKE ?',
+            (bot.sid, f'%{content}%')).fetchall()
+    assert kind == 'plugin_card' and content not in body
+    assert json.loads(metadata)['display_text'] == 'Scheduled report\n\n' + content
+    assert 'summarize' not in receipt['message']

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _warned: set[Path] = set()
 
 
-def defer(key: str, job: dict, content: str, home: Path, *, for_failure: bool) -> None:
+def defer(key: str, job: dict, content: str, home: Path, *, for_failure: bool, display_only: bool = False) -> None:
     """Park one never-admitted output under its delivery id; a later tick hands it to the owner."""
     import time
     root = get_hermes_home().resolve() / "cron" / "bot_chat_pending"
@@ -31,7 +31,7 @@ def defer(key: str, job: dict, content: str, home: Path, *, for_failure: bool) -
     if not path.exists():  # an existing record (queued or already transferred) keeps its status
         atomic_json_write(path, dict(
             id=key, status="queued", job={k: job[k] for k in ("id", "name", "execution_id") if k in job}, content=content,
-            home=str(home), for_failure=for_failure, sequence=time.time_ns()), fsync_dir=True, mode=0o600)
+            home=str(home), for_failure=for_failure, display_only=display_only, sequence=time.time_ns()), fsync_dir=True, mode=0o600)
 
 
 def _queued(root: Path) -> list[tuple[Path, dict]]:
@@ -77,9 +77,9 @@ def deferrable_failure(exc: Exception) -> str | None:
     return None
 
 
-def park(job: dict, key: str, content: str, home: Path, target: str, *, for_failure: bool, why: str) -> str:
+def park(job: dict, key: str, content: str, home: Path, target: str, *, for_failure: bool, why: str, display_only: bool = False) -> str:
     """Park a never-admitted output under its delivery id; a later tick admits it (``drain_legacy_pending``)."""
-    defer(key, job, content, home, for_failure=for_failure)
+    defer(key, job, content, home, for_failure=for_failure, display_only=display_only)
     job.setdefault("_bot_chat_delivery_receipts", {})[target] = {"status": "queued", "delivery_id": key}
     return f"{target} queued (receipt {key}): {why}; admitted once it clears"
 
@@ -120,9 +120,15 @@ def _dispose(path: Path, record: dict) -> bool:
         if owner is None:
             return False
         try:
+            display_only = record.get("display_only") is True
+            # A parked mirror already carries the scrubbed display text; old
+            # parked requests keep their original turn format and identity.
+            message = (record["content"] if display_only
+                       else bot_chat_message(record.get("job") or {}, record["content"]))
             receipt = deliver_to_live_owner(
-                home, owner, bot_chat_message(record.get("job") or {}, record["content"]),
-                delivery_id=record["id"], notification_category="diagnostic" if for_failure else "result")
+                home, owner, message, delivery_id=record["id"],
+                notification_category="diagnostic" if for_failure else "result",
+                **({"display_only": True} if display_only else {}))
         except Exception as exc:
             # The door is idempotent per id (a replay returns the existing receipt), so the
             # record stays queued for the next tick; log loudly once, quietly after.

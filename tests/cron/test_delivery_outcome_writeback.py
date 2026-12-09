@@ -55,3 +55,24 @@ def test_drained_delivery_outcome_is_written_back(tmp_path, monkeypatch, transpo
         assert saved["last_status"] == "delivery_failed"
         assert "transport refused" in saved["last_delivery_error"]
         assert row["delivery_outcome"] == "failed"
+
+
+@pytest.mark.parametrize(('failure_lane', 'claimed'), [
+    ('session:alerts', False),
+    ('telegram:fixture,session:alerts', True),
+])
+def test_direct_failure_notice_only_defers_wholly_named_lane(monkeypatch, failure_lane, claimed):
+    from cron import delivery_queue, delivery_outcome
+    from gateway import session_cron
+
+    monkeypatch.setattr(session_cron, 'owner_for_home', lambda _home: None)
+    notice_id = 'run-1:delivery-failure'
+    claims = []
+    monkeypatch.setattr(delivery_queue, 'drain', lambda _send, **kw: claims.append(kw['execution_id']))
+    job = {'id': 'probe', 'deliver': 'telegram:fixture', 'failure_deliver': failure_lane}
+    delivery_queue.enqueue(notice_id, job, 'synthetic notice', for_failure=True)
+    delivery_outcome._send_notice_now(notice_id)
+    assert claims == ([notice_id] if claimed else [])
+    if not claimed:
+        row = delivery_queue.get_status(notice_id)
+        assert row is not None and row['status'] == 'pending'

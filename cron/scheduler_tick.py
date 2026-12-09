@@ -94,6 +94,11 @@ def _pre_dispatch_housekeeping(_sched, headless: bool) -> None:
         drain_legacy_pending()
     except Exception as _legacy_exc:
         _sched.logger.warning("Legacy Bot Chat pending drain failed: %s", _legacy_exc, exc_info=True)
+    try:
+        from cron.bot_chat_receipts import reconcile_bot_chat_badges
+        reconcile_bot_chat_badges()
+    except Exception:
+        _sched.logger.warning("Bot Chat receipt reconciliation failed", exc_info=True)
     _sched._maybe_reap_dead_owners()
 
 
