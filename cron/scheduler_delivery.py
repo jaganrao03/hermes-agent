@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
 import threading
@@ -48,6 +49,13 @@ _HOME_TARGET_PRIORITY = (
 
 # Back-compat: primary env var -> previous name, consulted when the primary is unset.
 _LEGACY_HOME_TARGET_ENV_VARS = {"QQBOT_HOME_CHANNEL": "QQ_HOME_CHANNEL"}
+
+# Keep the IDs of the two chats seeded by the pre-port scheduler. A missing chat
+# must be reported by its profile's gateway, not created or routed elsewhere.
+_LEGACY_SESSION_CHATS = {
+    f"session:{lane}": f"local-{hashlib.sha256(seed).hexdigest()}"
+    for lane, seed in (("alerts", b"hermes-alerts-session"), ("digest", b"hermes-alerts-session:digest"))
+}
 
 
 def _resolve_cron_surface_mode(pconfig, logical_platform_name: str) -> str:
@@ -662,6 +670,8 @@ def _resolve_single_delivery_target(
         return None
     if _inbox.is_inbox_token(deliver_value):
         return _inbox.target_for(job, lambda: _resolve_single_delivery_target(job, "origin", skipped=skipped))
+    if chat_id := _LEGACY_SESSION_CHATS.get(deliver_value.lower()):
+        return {"platform": "local", "chat_id": chat_id, "thread_id": None, "_resolved_from": "legacy_session"}
     room_address = parse_room_deliver_token(deliver_value)
     if room_address is not None:
         return resolve_room_target(job, room_address)

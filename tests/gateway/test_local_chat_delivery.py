@@ -197,14 +197,16 @@ async def test_a_classic_cli_resume_with_no_heartbeat_leaves_the_tick_to_the_pol
 @pytest.mark.asyncio
 @pytest.mark.parametrize('live_adapters', [False, True], ids=['no-local-adapter-yet', 'in-gateway-ticker'])
 @pytest.mark.parametrize('viewer', [False, True], ids=['unviewed', 'viewed'])
-async def test_cron_result_for_a_local_origin_is_a_note_not_a_turn(tmp_path, monkeypatch, live_adapters, viewer):
+@pytest.mark.parametrize('delivery', ['origin', 'session:digest'])
+async def test_cron_result_for_a_local_chat_is_a_note_not_a_turn(tmp_path, monkeypatch, live_adapters, viewer, delivery):
     from cron import scheduler_delivery as sd
     from tests.gateway.test_session_end_delegations import _record_turns
     from tests.gateway.test_unviewed_completion_notes import _target
     runner, authority, ref, actor = await _local(tmp_path, monkeypatch)
     if viewer:
         authority.sessions[ref.session_id].subscribers['viewer'] = actor
-    job = {'id': 'j1', 'name': 'digest', 'deliver': 'origin',
+    monkeypatch.setitem(sd._LEGACY_SESSION_CHATS, 'session:digest', ref.session_id)
+    job = {'id': 'j1', 'name': 'digest', 'deliver': delivery,
            'origin': {'platform': 'local', 'chat_id': ref.session_id}}
     # The ticker delivers from its own thread; the owner admits on its loop.
     error = await asyncio.to_thread(sd._deliver_result, job, 'CRON_RESULT_j1',
@@ -220,6 +222,23 @@ async def test_cron_result_for_a_local_origin_is_a_note_not_a_turn(tmp_path, mon
               if 'CRON_RESULT_j1' in str(m.get('content'))]
     assert note['role'] == 'user' and note['display_metadata']['completion_admission'] == row.admission_id
     assert 'summarize for the chat' not in note['content'], 'no model framing on a note'
+
+
+@pytest.mark.asyncio
+async def test_legacy_cron_result_for_a_missing_chat_does_not_reroute(tmp_path, monkeypatch):
+    from cron import scheduler_delivery as sd
+    runner, authority, ref, _ = await _local(tmp_path, monkeypatch)
+    missing = sd._LEGACY_SESSION_CHATS['session:digest']
+    job = {'id': 'j1', 'deliver': 'session:digest',
+           'origin': {'platform': 'local', 'chat_id': ref.session_id}}
+
+    error = await asyncio.to_thread(sd._deliver_result, job, 'MISSING_LEGACY_CHAT',
+                                    adapters=runner.adapters, loop=asyncio.get_running_loop())
+
+    assert error and 'delivery not confirmed' in error
+    assert authority.persistence.sessions.get(missing) is None
+    assert missing not in authority.sessions
+    assert not _admissions(authority, ref, 'MISSING_LEGACY_CHAT')
 
 
 @pytest.mark.asyncio

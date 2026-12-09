@@ -462,6 +462,8 @@ def _preflight_check_delivery(job: dict) -> Optional[str]:
                     continue
                 if error:
                     return f"delivery target '{token}': {error}"
+                if target and target.get("_resolved_from") == "legacy_session":
+                    continue  # The owning gateway admits a local note; no transport credentials.
                 if token == part and part.lower() not in {"origin", "all"} and not (
                         target and _unloaded.moved_platform_hint(target["platform"])):
                     platform_parts.append(part.split(":", 1)[0].strip())
