@@ -502,7 +502,7 @@ describe('caret placement on a detached editor', () => {
 })
 
 describe('normalizeComposerEditorDom — caret preservation', () => {
-  it('re-establishes a caret anchored inside a removed phantom tail block', () => {
+  it('keeps the caret on the blank line created by Return after text', () => {
     const editor = document.createElement('div')
     editor.dataset.slot = RICH_INPUT_SLOT
     editor.contentEditable = 'true'
@@ -527,13 +527,14 @@ describe('normalizeComposerEditorDom — caret preservation', () => {
 
     normalizeComposerEditorDom(editor)
 
-    expect(tailBlock.isConnected).toBe(false)
+    // This is a real Return, not the phantom block left by chip removal.
+    expect(tailBlock.isConnected).toBe(true)
+    expect(composerPlainText(editor)).toBe('hi\n')
     expect(selection.isCollapsed).toBe(true)
 
     const range = selection.getRangeAt(0)
-    expect(editor.contains(range.startContainer)).toBe(true)
-    expect(range.startContainer).toBe(text)
-    expect(range.startOffset).toBe(2)
+    expect(range.startContainer).toBe(tailBlock)
+    expect(range.startOffset).toBe(0)
 
     editor.remove()
   })
@@ -570,6 +571,21 @@ describe('normalizeComposerEditorDom — caret preservation', () => {
     expect(caretOffsetInEditor(editor)).toBe(offsetBefore)
 
     editor.remove()
+  })
+})
+
+describe('composerPlainText — native line wrappers', () => {
+  it.each([
+    ['one<div>two</div>', 'one\ntwo'],
+    ['<div>one</div>two', 'one\ntwo'],
+    ['one<div><br></div><div>two</div>', 'one\n\ntwo'],
+    ['<div><br></div><div>two</div>', '\ntwo'],
+    ['one<div><br></div><div><br></div>', 'one\n\n']
+  ])('serializes %s preserving line boundaries', (html, plain) => {
+    const editor = document.createElement('div')
+    editor.dataset.slot = RICH_INPUT_SLOT
+    editor.innerHTML = html
+    expect(composerPlainText(editor)).toBe(plain)
   })
 })
 

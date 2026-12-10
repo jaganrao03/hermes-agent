@@ -629,10 +629,130 @@ export function composerPlainText(node: Node): string {
     return '\n'
   }
 
-  const text = Array.from(node.childNodes).map(composerPlainText).join('')
-  const block = el.tagName === 'DIV' || el.tagName === 'P'
+  const isBlockChild = (child: ChildNode | null) =>
+    child?.nodeType === Node.ELEMENT_NODE && ((child as Element).tagName === 'DIV' || (child as Element).tagName === 'P')
 
-  return block && text && el.dataset.slot !== RICH_INPUT_SLOT ? `${text}\n` : text
+  // Preserve Return's boundaries between block and inline runs in both
+  // directions. A lone <br> is the empty block's caret placeholder.
+  let text = ''
+  let hasLine = false
+  let previousWasBlock = false
+
+  for (const child of Array.from(node.childNodes)) {
+    const block = isBlockChild(child)
+    const placeholder = block && child.childNodes.length === 1 && child.firstChild?.nodeName === 'BR'
+    const part = placeholder ? '' : composerPlainText(child)
+
+    if (!block && !part) {
+      continue
+    }
+
+    if (hasLine && (block || previousWasBlock)) {
+      text += '\n'
+    }
+
+    text += part
+    hasLine = true
+    previousWasBlock = block
+  }
+
+  return text
+}
+
+/**
+ * Insert one line break at the caret, the way pressing Enter does.
+ *
+ * The composer no longer leans on the browser default for this on a touch host:
+ * a phone keyboard routes Enter through the IME (Chromium reports keyCode 229),
+ * and what lands in the DOM then — a block, a bare "\n", or nothing at all —
+ * depends on the keyboard. `execCommand('insertLineBreak')` gives us Chromium's
+ * own correct break (caret, empty-line bookkeeping, undo) and is verified below
+ * so a silent no-op cannot pass for a new line. Returns whether a break landed.
+ */
+export function insertComposerLineBreak(editor: HTMLElement): boolean {
+  if (!editor.isConnected) {
+    return false
+  }
+
+  const before = (composerPlainText(editor).match(/\n/g) || []).length
+  const landed = () => (composerPlainText(editor).match(/\n/g) || []).length > before
+  const doc = editor.ownerDocument
+  const selection = doc.getSelection?.()
+  const owned = Boolean(selection && selection.rangeCount > 0 && selection.anchorNode && editor.contains(selection.anchorNode))
+
+  if (owned) {
+    try {
+      doc.execCommand('insertLineBreak')
+    } catch {
+      // jsdom and locked-down engines: fall through to the Range insert.
+    }
+  }
+
+  if (!landed()) {
+    if (owned && selection) {
+      const range = selection.getRangeAt(0)
+
+      range.deleteContents()
+
+      const br = doc.createElement('br')
+
+      range.insertNode(br)
+
+      const after = doc.createRange()
+
+      after.setStartAfter(br)
+      after.collapse(true)
+      selection.removeAllRanges()
+      selection.addRange(after)
+    } else {
+      // No caret of ours: end the text so the next keystroke lands on a new line.
+      editor.append(doc.createElement('br'))
+      placeCaretEnd(editor)
+    }
+  }
+
+  markEditorEmptiness(editor)
+
+  return landed()
+}
+
+/**
+ * Watch an Enter the IME owns — Chromium reports a phone keyboard's Enter as
+ * keyCode 229, and a composed Enter arrives with `isComposing` set, so in both
+ * cases the app cannot stop the key and must let the keyboard finish. Some
+ * keyboards then deliver nothing at all, which reads as "Enter does nothing".
+ * After the keyboard has had its say, call `onMissing` when the line count did
+ * not move, so the caller can supply the break. Bail out if the draft shrank
+ * (the message went out, or the composer was cleared) or focus left the editor.
+ */
+export function watchForImeEnterBreak(editor: HTMLElement | null, onMissing: () => void, settleMs = 150) {
+  if (!editor?.isConnected) {
+    return
+  }
+
+  const countBreaks = (text: string) => (text.match(/\n/g) || []).length
+  const before = composerPlainText(editor)
+  const breaks = countBreaks(before)
+
+  setTimeout(() => {
+    if (!editor.isConnected) {
+      return
+    }
+
+    const now = composerPlainText(editor)
+
+    if (now.length < before.length || countBreaks(now) > breaks) {
+      return
+    }
+
+    const active = editor.ownerDocument.activeElement
+
+    if (active !== editor && !editor.contains(active)) {
+      return
+    }
+
+    onMissing()
+  }, settleMs)
 }
 
 export function placeCaretEnd(element: HTMLElement) {
@@ -878,35 +998,75 @@ function isBlankNode(node: ChildNode | null): boolean {
   return false
 }
 
-/** Drop contenteditable junk that serializes as `\n` and falsely expands the
- *  composer. Editing around a contenteditable=false chip makes Chromium wrap the
- *  remainder in stray block <div>s / trailing <br>s — none of which our own
- *  rendering emits (we use text nodes + <br> + chips). Real <br> line breaks
- *  (Shift+Enter, which sit after actual text) are preserved. */
-export function normalizeComposerEditorDom(editor: HTMLElement) {
-  const selectedContainer = composerCollapsedSelectionContainer(editor)
+/** The previous sibling that carries content (skipping empty text and blank
+ *  nodes), i.e. what the eye sees to the left of `node`. */
+function previousSignificantSibling(node: ChildNode): ChildNode | null {
+  let prev = node.previousSibling
 
-  // Chromium's zero-length text nodes first: every check below reads siblings,
-  // and litter between them makes a chip look like it has text either side.
-  for (const child of Array.from(editor.childNodes)) {
-    if (isEmptyTextNode(child) && child !== selectedContainer) {
-      child.remove()
-    }
+  while (prev && (prev.nodeType === Node.TEXT_NODE ? !(prev.textContent || '').trim() : isBlankNode(prev))) {
+    prev = prev.previousSibling
   }
 
-  // A trailing block wrapper holding only a break/whitespace is the phantom
-  // "new line" Chromium adds after a chip on backspace — drop it.
+  return prev
+}
+
+/**
+ * The caret (or either end of an explicit selection) sits at or inside `node`,
+ * or immediately after it in the editor — i.e. the line the user is on.
+ *
+ * Plain Enter is a line break on a phone, and Chromium represents that break as
+ * a trailing blank block (`hello<div><br></div>`), not the `<br>` Shift+Enter
+ * produces. The junk sweep below used to delete every trailing blank block, so
+ * the break the user just typed vanished on the very next input flush and the
+ * caret jumped back to the end of the previous line — "Enter does nothing" on
+ * every touch host. The sweep may only remove DOM the user is not standing on.
+ */
+function selectionTouchesLine(editor: HTMLElement, node: ChildNode): boolean {
+  const selection = editor.ownerDocument.getSelection?.()
+
+  if (!selection || selection.rangeCount === 0) {
+    return false
+  }
+
+  const inside = (container: Node | null) => Boolean(container && (container === node || node.contains(container)))
+
+  if (inside(selection.anchorNode) || inside(selection.focusNode)) {
+    return true
+  }
+
+  // A caret parked in the editor itself right after the node is that line too.
+  const index = Array.prototype.indexOf.call(editor.childNodes, node)
+  const afterNode = (container: Node | null, offset: number) => container === editor && offset >= index + 1
+
+  return afterNode(selection.anchorNode, selection.anchorOffset) || afterNode(selection.focusNode, selection.focusOffset)
+}
+
+// A trailing block wrapper holding only a break/whitespace is the phantom
+// "new line" Chromium adds after a chip on backspace — drop it. Only there:
+// a blank trailing block that follows real text is the line an Enter opened,
+// and no sweep may delete it. Judging by the DOM (a chip next door, or nothing
+// at all before it) rather than by the caret matters on Android, where the
+// selection reported mid-flush is not reliable enough to protect a line with.
+function sweepBlankTailBlock(editor: HTMLElement) {
   const tailBlock = editor.lastChild as HTMLElement | null
 
-  if (
+  const isBlankTailBlock =
     tailBlock?.nodeType === Node.ELEMENT_NODE &&
     (tailBlock.tagName === 'DIV' || tailBlock.tagName === 'P') &&
     isBlankNode(tailBlock)
-  ) {
-    removeComposerJunk(editor, tailBlock)
-  }
 
-  // Unwrap a lone block wrapper back to inline content.
+  if (isBlankTailBlock) {
+    const before = previousSignificantSibling(tailBlock as ChildNode)
+    const junkOrigin = !before || Boolean((before as HTMLElement).dataset?.refText)
+
+    if (junkOrigin && !selectionTouchesLine(editor, tailBlock as ChildNode)) {
+      removeComposerJunk(editor, tailBlock as ChildNode)
+    }
+  }
+}
+
+// Unwrap a lone block wrapper back to inline content.
+function unwrapLoneBlockWrapper(editor: HTMLElement) {
   if (editor.childNodes.length === 1 && editor.firstChild?.nodeType === Node.ELEMENT_NODE) {
     const wrapper = editor.firstChild as HTMLElement
 
@@ -933,8 +1093,11 @@ export function normalizeComposerEditorDom(editor: HTMLElement) {
       }
     }
   }
+}
 
-  // A trailing <br> right after a chip / only whitespace is a phantom line.
+// A trailing <br> right after a chip / only whitespace is a phantom line —
+// unless the caret is standing on the line it opens (a real Enter / Shift+Enter).
+function sweepPhantomTrailingBreak(editor: HTMLElement) {
   const last = editor.lastChild
 
   if (last?.nodeName === 'BR') {
@@ -944,10 +1107,38 @@ export function normalizeComposerEditorDom(editor: HTMLElement) {
       prev = prev.previousSibling
     }
 
-    if (!prev || (prev as HTMLElement).dataset?.refText) {
+    // With nothing before it the break is the empty-composer placeholder, which
+    // must go so a cleared composer does not stash a one-newline draft.
+    const caretOnLine = prev ? selectionTouchesLine(editor, last) : false
+
+    if (!caretOnLine && (!prev || (prev as HTMLElement).dataset?.refText)) {
       removeComposerJunk(editor, last)
     }
   }
+}
+
+/** Drop contenteditable junk that serializes as `\n` and falsely expands the
+ *  composer. Editing around a contenteditable=false chip makes Chromium wrap the
+ *  remainder in stray block <div>s / trailing <br>s — none of which our own
+ *  rendering emits (we use text nodes + <br> + chips). Real <br> line breaks
+ *  (Shift+Enter, which sit after actual text) are preserved, and so is any
+ *  trailing block the caret is currently on: that is a line the user typed. */
+export function normalizeComposerEditorDom(editor: HTMLElement) {
+  const selectedContainer = composerCollapsedSelectionContainer(editor)
+
+  // Chromium's zero-length text nodes first: every check below reads siblings,
+  // and litter between them makes a chip look like it has text either side.
+  for (const child of Array.from(editor.childNodes)) {
+    if (isEmptyTextNode(child) && child !== selectedContainer) {
+      child.remove()
+    }
+  }
+
+  sweepBlankTailBlock(editor)
+
+  unwrapLoneBlockWrapper(editor)
+
+  sweepPhantomTrailingBreak(editor)
 
   // ContentEditable elements with no children can visually collapse to
   // near-zero height in some browsers (especially Chromium), causing the

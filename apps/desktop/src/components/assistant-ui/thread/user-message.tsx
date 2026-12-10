@@ -21,6 +21,7 @@ import { useMessageReactions } from '@/components/assistant-ui/thread/use-messag
 import { UserMessageText } from '@/components/assistant-ui/thread/user-message-text'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Tip } from '@/components/ui/tooltip'
 import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
@@ -281,9 +282,8 @@ interface UserBubbleActionsProps {
   touch: boolean
 }
 
-/** Bottom-right cluster: when it was sent, then Stop or Restore. Its fill
- *  masks the last line's tail while shown. Touch has no hover, so Stop/Restore
- *  stay visible there and a cluster with neither is not rendered. */
+/** Bottom-right cluster: desktop time and Copy, plus Stop or Restore.
+ *  Touch keeps Copy in the action row and only overlays Stop/Restore. */
 const UserBubbleActions: FC<UserBubbleActionsProps> = ({
   fullText,
   messageId,
@@ -310,7 +310,8 @@ const UserBubbleActions: FC<UserBubbleActionsProps> = ({
       )}
       data-slot="aui_user-bubble-tail"
     >
-      {!touch && <MessageHoverTime className={cn(!showStop && !showRestore && 'pr-0.5')} />}
+      {!touch && <MessageHoverTime className="pr-0.5" />}
+      {!touch && fullText.trim() && <PromptCopyButton text={fullText} />}
       {showStop ? (
         <button
           aria-label={copy.stop}
@@ -352,9 +353,21 @@ const UserBubbleActions: FC<UserBubbleActionsProps> = ({
   )
 }
 
+function PromptCopyButton({ text, touch = false }: { text: string; touch?: boolean }) {
+  return (
+    <CopyButton
+      appearance="icon"
+      buttonSize="icon"
+      className={cn('pointer-events-auto', touch ? 'size-11' : 'size-5', USER_ACTION_ICON_BUTTON_CLASS)}
+      text={text}
+    />
+  )
+}
+
 interface TouchUserBubbleProps {
   children: ReactNode
   className: string
+  copyText: string
   editable: boolean
   expandable: boolean
   expanded: boolean
@@ -372,6 +385,7 @@ interface TouchUserBubbleProps {
 function TouchUserBubble({
   children,
   className,
+  copyText,
   editable,
   expandable,
   expanded,
@@ -388,6 +402,7 @@ function TouchUserBubble({
         {children}
       </div>
       <div className={cn('flex justify-end', (showStop || showRestore) && 'pr-11')}>
+        {copyText.trim() && <PromptCopyButton text={copyText} touch />}
         {pinnable && <PromptPinButton touch />}
         {expandable && (
           <Button
@@ -749,6 +764,7 @@ export const UserMessage: FC<{
                 {touch ? (
                   <TouchUserBubble
                     className={bubbleClassName}
+                    copyText={messageText}
                     editable={!readOnly}
                     expandable={bodyClamped}
                     expanded={expanded}

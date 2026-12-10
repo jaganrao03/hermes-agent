@@ -12,6 +12,7 @@ import { COMPOSER_AREAS } from '../contrib'
 import { ModelPill } from '../model-pill'
 import { ReasoningPill } from '../reasoning-pill'
 import { type ComposerScope, useComposerScope } from '../scope'
+import { UsageDonut } from '../usage-donut'
 
 import { PortalPrimaryActions } from './portal-actions'
 import { PortalAttachMenu } from './portal-attach-menu'
@@ -202,6 +203,7 @@ export function PortalComposer(props: PortalComposerProps) {
           {!hideModelPill && (
             <div className="portal-composer-model" data-slot="portal-composer-model-slot">
               <ModelPill disabled={disabled} model={model} />
+              <UsageDonut disabled={disabled} provider={model.provider} />
               <ReasoningPill disabled={disabled} model={model} />
             </div>
           )}
