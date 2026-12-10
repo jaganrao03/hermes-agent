@@ -162,23 +162,24 @@ export function useFollowUpResult({ contextKey, fallbackSessionId, freshAfter, s
       return 'settled'
     }
 
-    // A click retries immediately: /generate already deduplicates in-flight leases.
-    const run = async (): Promise<void> => {
-      if (retryAttempt === 0 || !canGenerate) {
-        const status = await pollCached()
+    const shouldGenerate = async (): Promise<boolean> => {
+      // A click retries immediately: /generate already deduplicates in-flight leases.
+      if (retryAttempt > 0 && canGenerate) {return true}
+      const status = await pollCached()
 
-        if (!current || status === 'settled') {return}
-        if (status === 'failed' || (!canGenerate && status !== 'miss')) {
-          publish({ status: 'failed' })
+      if (!current || status === 'settled') {return false}
+      if (status === 'failed' || (!canGenerate && status !== 'miss')) {
+        publish({ status: 'failed' })
 
-          return
-        }
-        if (!canGenerate) {
-          publish({ status: 'idle' })
-
-          return
-        }
+        return false
       }
+      if (!canGenerate) {publish({ status: 'idle' })}
+
+      return canGenerate
+    }
+
+    const run = async (): Promise<void> => {
+      if (!await shouldGenerate()) {return}
 
       for (let attempt = 0; attempt <= RETRY_DELAYS.length && current; attempt += 1) {
         try {
