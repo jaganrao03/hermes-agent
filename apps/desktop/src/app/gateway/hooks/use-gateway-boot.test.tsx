@@ -2475,6 +2475,36 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     expect($gatewayState.get()).toBe('open')
   })
 
+  it.each(['pageshow', 'resume', 'visibilitychange'] as const)(
+    'browser wake: %s probes but preserves a healthy socket',
+    async wake => {
+      window.document.documentElement.dataset.hermesDesktopHost = 'browser'
+
+      try {
+        render(<Harness />)
+        await flushAsync()
+        const original = FakeWebSocket.instances.at(-1)!
+        const send = vi.spyOn(original, 'send')
+
+        await act(async () => {
+          if (wake === 'pageshow') {
+            window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+          } else {
+            window.document.dispatchEvent(new Event(wake))
+          }
+
+          await vi.advanceTimersByTimeAsync(20_000)
+        })
+
+        expect(send.mock.calls.some(([payload]) => JSON.parse(payload).method === 'gateway.ping')).toBe(true)
+        expect(FakeWebSocket.instances.at(-1)).toBe(original)
+        expect(original.readyState).toBe(FakeWebSocket.OPEN)
+      } finally {
+        delete window.document.documentElement.dataset.hermesDesktopHost
+      }
+    }
+  )
+
   // #95327: every focus/visibility/power-resume nudge probes an OPEN socket
   // and force-closes it when the liveness ping times out. A backend that is
   // merely BUSY (a long silent tool call holding the loop) fails that probe
@@ -2482,6 +2512,27 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
   // gateway's ws_orphan_reap interrupt ("Operation interrupted." placeholder).
   // While any session still reports working, one inconclusive timeout must
   // defer the teardown (bounded re-probe) instead of killing the transport.
+  it('probes and recovers the gateway when the browser restores a cached page', async () => {
+    window.document.documentElement.dataset.hermesDesktopHost = 'browser'
+
+    try {
+      render(<Harness />)
+      await flushAsync()
+      const original = FakeWebSocket.instances.at(-1)!
+      FakeWebSocket.pingMode = 'silent'
+
+      void act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+
+      expect(original.readyState).toBe(FakeWebSocket.CLOSED)
+      expect(FakeWebSocket.instances.at(-1)).not.toBe(original)
+    } finally {
+      delete window.document.documentElement.dataset.hermesDesktopHost
+    }
+  })
+
   it('wake probe: a timeout while a turn is IN FLIGHT defers the force-close', async () => {
     render(<Harness />)
     await flushAsync()

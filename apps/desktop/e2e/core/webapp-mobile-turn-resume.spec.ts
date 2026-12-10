@@ -90,7 +90,9 @@ test('390px mobile Webapp resumes an active turn across background suspension an
   test.skip(process.platform !== 'linux', 'runs with the other Webapp journeys (Linux CI)')
   test.setTimeout(300_000)
   expect(
-    fs.existsSync(path.join(DESKTOP_ROOT, 'dist-webapp', 'index.html')),
+    fs.existsSync(
+      path.join(process.env.HERMES_E2E_WEBAPP_DIST || path.join(DESKTOP_ROOT, 'dist-webapp'), 'index.html')
+    ),
     'the Webapp renderer is built (pnpm run build:webapp)'
   ).toBe(true)
 
@@ -183,7 +185,12 @@ test('390px mobile Webapp resumes an active turn across background suspension an
 
     suspended = false
     await page.unroute(`${origin}/api/webapp/socket-ticket*`)
-    await setPageVisibility(page, 'visible')
+    // Chromium can resume a frozen page without emitting focus/visibilitychange.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+      document.dispatchEvent(new Event('resume'))
+    })
 
     await expect.poll(() => ws.sockets.length, { timeout: 30_000 }).toBeGreaterThan(socketsBeforeBg)
     await expect(threadViewport(page)).toContainText('resumed after background', { timeout: 60_000 })
@@ -214,7 +221,9 @@ test('390px mobile Webapp resumes an active turn across background suspension an
     await expect(threadViewport(reopened)).toContainText(`${A(2)} finished after reopen`, { timeout: 60_000 })
     await expect
       .poll(() =>
-        reopenedWs.events.some(event => event.type === 'message.complete' && String(event.payload?.text ?? '').includes(A(2)))
+        reopenedWs.events.some(
+          event => event.type === 'message.complete' && String(event.payload?.text ?? '').includes(A(2))
+        )
       )
       .toBe(true)
 
@@ -227,6 +236,35 @@ test('390px mobile Webapp resumes an active turn across background suspension an
     provider.script(U(3), [{ text: [`${A(3)} `, 'interactive ', 'after ', 'reopen'] }])
     await send(reopened, `${U(3)} follow up`, 'Enter', reopenedWs)
     await expect(threadViewport(reopened)).toContainText('interactive after reopen', { timeout: 60_000 })
+
+    // Reload into the Portal presentation, then unfold without reloading. The docked
+    // Sessions pane must sit beside Chat, not cover it; folding restores the drawer.
+    const foldable = new URL(chatUrl)
+    foldable.searchParams.set('shell', 'redesign')
+    await reopened.goto(foldable.href)
+    await expect(reopened.locator('html')).toHaveAttribute('data-shell', 'portal')
+    await expect(composer(reopened)).toBeVisible({ timeout: 60_000 })
+    const sessions = reopened.getByRole('region', { name: 'Agents', exact: true })
+    await expect(sessions).toBeHidden()
+    await reopened.setViewportSize({ width: 850, height: 844 })
+    await expect(sessions).toBeVisible({ timeout: 15_000 })
+    const sidebar = await sessions.boundingBox()
+    const chat = await composer(reopened).boundingBox()
+    if (!sidebar || !chat) {
+      throw new Error('Expected visible Sessions and Chat bounds after unfolding')
+    }
+    expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(chat.x)
+    await expect(threadViewport(reopened)).toContainText(A(3))
+
+    await reopened.setViewportSize({ width: 390, height: 844 })
+    await expect(sessions).toBeHidden()
+    await expect(composer(reopened)).toBeVisible({ timeout: 60_000 })
+    await expect(threadViewport(reopened)).toContainText(A(3))
+
+    await reopened.setViewportSize({ width: 850, height: 844 })
+    await reopened.getByRole('button', { name: 'Inbox', exact: true }).first().click()
+    await expect(reopened).toHaveURL(/#\/inbox/)
+    await expect(reopened.getByText('No results yet', { exact: true })).toBeVisible()
   } finally {
     holdBg.open()
     holdReopen.open()

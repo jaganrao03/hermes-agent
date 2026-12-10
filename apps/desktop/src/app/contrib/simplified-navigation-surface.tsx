@@ -2,14 +2,13 @@ import { useStore } from '@nanostores/react'
 import { type ComponentProps, type CSSProperties, useLayoutEffect, useState } from 'react'
 import { useLocation } from 'react-router'
 
-import { $hiddenStripTabs, $hiddenTreePanes, setTreePaneHidden } from '@/components/pane-shell/tree/store'
+import { $hiddenStripTabs, $hiddenTreePanes, $narrowViewport, setTreePaneHidden } from '@/components/pane-shell/tree/store'
 import { setPaneRouteCollapsed } from '@/components/pane-shell/tree/store-route-collapse'
 import { $focusedSessionIsTile } from '@/store/session-focus'
 import { usePortalShell } from '@/store/shell-variant'
 import { $signInFailed } from '@/store/visitor-access'
 
 import { SimplifiedGlobalNav } from '../chat/sidebar/simplified-global-nav'
-import { $widthClass } from '../redesign/breakpoints'
 import { setChatToolsOffRoute } from '../redesign/chat-tool-panel'
 import { appViewForPath, isOverlayView } from '../routes'
 import { ShellSheetController } from '../shell/shell-sheet-view'
@@ -31,8 +30,8 @@ function NavigationWithChatSidebar(props: Props) {
   // The sign-in recovery screen has the stage to itself (18732:33066). Only a docked sidebar: below
   // wide it is a sheet the band's menu opens, which the screen leaves be.
   const recovering = useStore($signInFailed)
-  const wide = useStore($widthClass) === 'wide'
-  const recoveryHoldsSidebar = recovering && wide
+  const chatOverlay = useStore($narrowViewport)
+  const recoveryHoldsSidebar = recovering && !chatOverlay
   const titlebarHeight = useTitlebarHeight()
   const view = appViewForPath(pathname)
   // Chats show the sidebar; workspace pages take the whole stage. A route overlay covers whichever

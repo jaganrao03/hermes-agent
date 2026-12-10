@@ -66,12 +66,16 @@ describe('UsageLimitsPanel', () => {
     window.document.head.append(entry)
     const reload = vi.fn()
     let safe = false
-    const buildApi = vi.fn(async <T,>(): Promise<T> => ({ asset: 'index-published.js' }) as T)
-    const guard = createBundleFreshness(buildApi, { autoReload: false, canReload: () => safe, reload })
+    const buildResponse = vi.fn(() => ({ asset: 'index-published.js' }))
+    const guard = createBundleFreshness(async <T,>(): Promise<T> => buildResponse() as T, {
+      autoReload: false,
+      canReload: () => safe,
+      reload
+    })
     try {
       render(<UsageLimitsPanel />)
       expect(screen.getByText('index-running.js')).toBeTruthy()
-      await waitFor(() => expect(buildApi).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(buildResponse).toHaveBeenCalledTimes(1))
       fireEvent(window, new Event('focus'))
       expect(await screen.findByText('Update available')).toBeTruthy()
       expect(screen.getByText('index-published.js')).toBeTruthy()

@@ -157,6 +157,7 @@ export function coreAppEnv(sandbox: CoreSandbox, extra: Record<string, string> =
     HERMES_DESKTOP_USER_DATA_DIR: sandbox.userDataDir,
     HERMES_DESKTOP_IGNORE_EXISTING: '1',
     HERMES_DESKTOP_HERMES_ROOT: REPO_ROOT,
+    ...(process.env.HERMES_E2E_WEBAPP_DIST ? { HERMES_WEBAPP_DIST: process.env.HERMES_E2E_WEBAPP_DIST } : {}),
     // setup-pm exports an install-scoped interpreter, not a checkout .venv.
     // The Desktop override must be explicit because the sandbox strips HERMES_*.
     ...(process.env.HERMES_E2E_PYTHON ? { HERMES_DESKTOP_PYTHON: process.env.HERMES_E2E_PYTHON } : {}),
@@ -217,7 +218,9 @@ export async function withWebapp(
 ) {
   test.skip(process.platform !== 'linux', 'runs with the other Webapp journeys (Linux CI)')
   expect(
-    fs.existsSync(path.join(DESKTOP_ROOT, 'dist-webapp', 'index.html')),
+    fs.existsSync(
+      path.join(process.env.HERMES_E2E_WEBAPP_DIST || path.join(DESKTOP_ROOT, 'dist-webapp'), 'index.html')
+    ),
     'the Webapp renderer is built (pnpm run build:webapp)'
   ).toBe(true)
 

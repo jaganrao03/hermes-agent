@@ -15,6 +15,7 @@ import { translateNow } from '@/i18n'
 import { LAYOUT_KEYS } from '@/lib/layout-persistence'
 import { Codecs } from '@/lib/persisted'
 import { writeKey } from '@/lib/storage'
+import { $touchPointer } from '@/lib/touch-interaction'
 import { type InterfaceMode, modeLayout } from '@/store/interface-mode'
 import { notify } from '@/store/notifications'
 import { clearAllPaneSizeOverrides } from '@/store/panes'
@@ -935,7 +936,8 @@ export function rootRow(): SplitNode | null {
 
   return (
     (tree.children.find(child => child.type === 'split' && child.orientation === 'row' && hasMain(child)) as
-      SplitNode | undefined) ?? null
+      | SplitNode
+      | undefined) ?? null
   )
 }
 
@@ -1259,29 +1261,37 @@ export function revealTreePane(paneId: string) {
 /**
  * Narrow viewport: panes whose contribution declares `collapsible: true` leave the grid and become
  * edge overlays (see NarrowOverlays in renderer.tsx). Classic collapses them below its sidebar dock
- * point; the redesign keeps them docked only on a wide window (app/redesign/breakpoints.ts), so a
- * medium window gets a full-width stage with the sidebar as a sheet. This is the pane tree's layout
+ * point; on medium widths the redesign keeps them in a sheet, except on touch webapps where
+ * the unfolded workspace can dock Sessions beside Chat. This is the pane tree's layout
  * posture, not the plugin contract: `host.state.viewport.narrow` (sdk/viewport.ts) stays the dock
  * point in both shells.
  */
-export function narrowViewportFor(portal: boolean, width: WidthClass): boolean {
-  return portal ? width !== 'wide' : width === 'compact'
+export function narrowViewportFor(portal: boolean, width: WidthClass, touchWeb = false): boolean {
+  // A touch webapp with enough space for Sessions + Chat (e.g. an unfolded
+  // phone) keeps the chat pane tree docked. Page-side sheets are independent.
+  return portal && !touchWeb ? width !== 'wide' : width === 'compact'
 }
 
+// $touchPointer already includes the browser-host check and tracks a media query, not the last
+// input event; Electron (including touchscreens) never takes the touch-web branch.
 /** Read at call time (event handlers, toggles), so it agrees with the media queries right now. */
 export function isNarrowViewport(): boolean {
-  return $portalShell.get() ? matchesQuery(BELOW_WIDE_QUERY) : matchesQuery(SIDEBAR_COLLAPSE_MEDIA_QUERY)
+  return $portalShell.get() && !$touchPointer.get()
+    ? matchesQuery(BELOW_WIDE_QUERY)
+    : matchesQuery(SIDEBAR_COLLAPSE_MEDIA_QUERY)
 }
 
 // Read from the stored choice (`$portalShell` derives from it), so loading this module needs only
 // plain atoms.
-const narrowNow = () => narrowViewportFor(rendersPortalShell($shellChoice.get()), $widthClass.get())
+const narrowNow = () =>
+  narrowViewportFor(rendersPortalShell($shellChoice.get()), $widthClass.get(), $touchPointer.get())
 
 export const $narrowViewport = atom(narrowNow())
 
 const syncNarrowViewport = () => $narrowViewport.set(narrowNow())
 $shellChoice.listen(syncNarrowViewport)
 $widthClass.listen(syncNarrowViewport)
+$touchPointer.listen(syncNarrowViewport)
 
 /** The titlebar flip toggle (⌘\): mirror the whole layout left↔right. */
 export function mirrorLayoutTree() {
@@ -1504,7 +1514,8 @@ export function adoptContributedPanes(): void {
 
   const dataOf = (paneId: string) =>
     panes.find(c => c.id === paneId)?.data as
-      { defaultCollapsed?: boolean; dock?: PaneDockHint; placement?: string } | undefined
+      | { defaultCollapsed?: boolean; dock?: PaneDockHint; placement?: string }
+      | undefined
 
   const placementOf = (paneId: string) => dataOf(paneId)?.placement
   const mainId = panes.find(c => placementOf(c.id) === 'main')?.id

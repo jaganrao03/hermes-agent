@@ -2,6 +2,10 @@ import type { InboxCopy } from './types_inbox'
 
 export const enInbox: InboxCopy = {
   title: 'Inbox',
+  replyReady: 'Reply ready',
+  approvalPending: 'Approval needed',
+  routineReport: 'Scheduled report',
+  activityEmpty: 'Unread replies, scheduled reports, and pending approvals for this profile appear here.',
   unreadCount: (count: number) => `${count} unread`,
   loading: 'Loading inbox…',
   loadFailed: "Couldn't load the inbox",

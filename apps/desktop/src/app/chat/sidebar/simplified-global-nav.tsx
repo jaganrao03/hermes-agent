@@ -15,6 +15,7 @@ import { useLocation } from 'react-router'
 
 import catalogWingRetro from '@/assets/catalog-wing-retro.svg'
 import figmaRobot from '@/assets/figma-rail-robot.svg'
+import { $narrowViewport } from '@/components/pane-shell/tree/store'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
@@ -24,6 +25,7 @@ import { browserUiScale } from '@/lib/browser-zoom'
 import { Search } from '@/lib/icons'
 import { lastInputModality } from '@/lib/input-modality'
 import { isEditableTarget } from '@/lib/keybinds/combo'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { openCommandPalette } from '@/store/command-palette'
 import { $cronJobs } from '@/store/cron'
@@ -46,6 +48,8 @@ import {
 } from '@/store/global-nav'
 import { recordIaAction } from '@/store/ia-metrics'
 import type { IaAction } from '@/store/ia-metrics-contract'
+import { $inboxAvailable, $inboxUnreadCount } from '@/store/inbox'
+import { $inboxActivity } from '@/store/inbox-activity'
 import { $sidebarOpen, toggleSidebarOpen } from '@/store/layout'
 import { $selectedStoredSessionId } from '@/store/session'
 import { $focusedSessionIsTile } from '@/store/session-focus'
@@ -63,6 +67,7 @@ import {
   CAPABILITIES_ROUTE,
   CONNECTIONS_ROUTE,
   CRON_ROUTE,
+  INBOX_ROUTE,
   isOverlayView,
   NEW_CHAT_ROUTE,
   PROFILES_ROUTE,
@@ -101,6 +106,7 @@ interface PanelToggle {
 function usePanelToggle(): (area: string, active: boolean) => null | PanelToggle {
   const { t } = useI18n()
   const sidebarOpen = useStore($sidebarOpen)
+  const chatOverlay = useStore($narrowViewport)
   const wide = useStore($widthClass) === 'wide'
   const sheet = useStore($openSheet)
   const pageHasSidebar = useStore($pageHasSidebar)
@@ -112,7 +118,7 @@ function usePanelToggle(): (area: string, active: boolean) => null | PanelToggle
     }
 
     if (area === 'chat') {
-      const shown = wide ? sidebarOpen : sheet === 'sessions'
+      const shown = chatOverlay ? sheet === 'sessions' : sidebarOpen
 
       return { shown, toggle: toggleSidebarOpen, label: shown ? copy.hideChats : copy.showChats }
     }
@@ -136,7 +142,7 @@ interface RailButtonProps {
   alert?: string
   count?: number
   label: string
-  metric: IaAction
+  metric?: IaAction
   onNavigate: () => void
   panel: null | PanelToggle
   /** Where the splash points; unset falls back to `area`, null keeps this button off the map. */
@@ -160,7 +166,9 @@ function RailButton({
   spot
 }: RailButtonProps) {
   const handleClick = () => {
-    recordIaAction(metric)
+    if (metric) {
+      recordIaAction(metric)
+    }
 
     if (panel) {
       panel.toggle()
@@ -206,7 +214,15 @@ function RailButton({
   return (
     <Tip
       disabled={!collapsed}
-      label={panel ? <TipKeybindLabel actionId="view.toggleSidebar" text={panel.label} /> : alert ? `${label} · ${alert}` : label}
+      label={
+        panel ? (
+          <TipKeybindLabel actionId="view.toggleSidebar" text={panel.label} />
+        ) : alert ? (
+          `${label} · ${alert}`
+        ) : (
+          label
+        )
+      }
       placement="left-rail"
     >
       {row}
@@ -551,7 +567,9 @@ function useGlobalNavResize() {
       }
 
       if (
-        document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], [aria-modal="true"]') !== null
+        document.querySelector(
+          '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], [aria-modal="true"]'
+        ) !== null
       ) {
         return
       }
@@ -896,7 +914,22 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
     }
   ] as const
 
+  const inboxActivityCount = useStore($inboxActivity).length
+  const inboxCount = useStore($inboxUnreadCount) + inboxActivityCount
+  const hasReports = useStore($inboxAvailable)
+  const showInbox = isBrowserHostedDesktop() || hasReports || inboxActivityCount > 0
+
   const movable = [
+    {
+      id: 'inbox',
+      label: t.inbox.title,
+      icon: 'inbox',
+      area: 'inbox',
+      route: INBOX_ROUTE,
+      active: view === 'inbox',
+      metric: undefined,
+      spot: null
+    },
     {
       // The redesign's Connections keeps the splash's capability spotlight: its "connections" row
       // points at the apps surface this rail button opens.
@@ -963,7 +996,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
     ...anchored.map(coreItem),
     ...applySidebarNavPrefs(
       [
-        ...movable.map(coreItem),
+        ...movable.filter(item => item.id !== 'inbox' || showInbox).map(coreItem),
         ...pluginPages.map(page => ({
           ...page,
           area: 'plugin' as const,
@@ -989,9 +1022,16 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
   const renderRailItem = (item: (typeof items)[number]) => (
     <RailButton
       active={item.active}
-      alert={item.area === 'cron' ? routinesAlert : undefined}
+      alert={
+        item.area === 'cron'
+          ? routinesAlert
+          : item.area === 'inbox' && inboxCount
+            ? t.inbox.unreadCount(inboxCount)
+            : undefined
+      }
       area={item.area}
       collapsed={collapsed}
+      count={item.area === 'inbox' ? Math.min(inboxCount, 99) : undefined}
       key={item.id}
       label={item.label}
       metric={item.metric}
@@ -1039,10 +1079,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
         </Tip>
       </div>
       <div
-        className={cn(
-          'portal-rail-group',
-          pluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'
-        )}
+        className={cn('portal-rail-group', pluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto')}
         data-slot="rail-core"
       >
         {primaryItems.map(renderRailItem)}
@@ -1075,7 +1112,10 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
           aria-orientation="vertical"
           aria-valuemax={GLOBAL_NAV_MAX_WIDTH}
           aria-valuemin={GLOBAL_NAV_COLLAPSED_WIDTH}
-          aria-valuenow={Math.min(GLOBAL_NAV_MAX_WIDTH, Math.max(GLOBAL_NAV_COLLAPSED_WIDTH, Math.round(effectiveWidth)))}
+          aria-valuenow={Math.min(
+            GLOBAL_NAV_MAX_WIDTH,
+            Math.max(GLOBAL_NAV_COLLAPSED_WIDTH, Math.round(effectiveWidth))
+          )}
           aria-valuetext={ariaValueText}
           className="portal-nav-resize-handle"
           data-slot="global-nav-resize-handle"

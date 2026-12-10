@@ -3,6 +3,7 @@ import { useStore } from '@nanostores/react'
 import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import { $inboxUnreadCount } from '@/store/inbox'
+import { $inboxActivity } from '@/store/inbox-activity'
 
 import { INBOX_ROUTE } from '../../routes'
 import type { SidebarNavItem } from '../../types'
@@ -27,7 +28,7 @@ export const inboxNavShown =
 /** Unread count on the Inbox nav row; nothing at zero. */
 export function InboxNavBadge() {
   const { t } = useI18n()
-  const count = useStore($inboxUnreadCount)
+  const count = useStore($inboxUnreadCount) + useStore($inboxActivity).length
 
   if (count <= 0) {
     return null

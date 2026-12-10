@@ -22,7 +22,7 @@ import { bootStepCopy } from '@/lib/boot-copy'
 import { desktopDefaultCwd } from '@/lib/desktop-fs'
 import { resolveDesktopGatewayWsUrl } from '@/lib/gateway-ws-url'
 import { hostHas } from '@/lib/host-capabilities'
-import { browserLaunchProfile } from '@/lib/platform'
+import { browserLaunchProfile, isBrowserHostedDesktop } from '@/lib/platform'
 import {
   BACKEND_BOOT_WAIT_TIMEOUT_MS,
   RECONNECT_ATTEMPT_TIMEOUT_MS,
@@ -1523,6 +1523,21 @@ export function useGatewayBoot({
 
     const onFocus = () => void reconnectNow({ source: 'focus' })
 
+    // Chromium can thaw a frozen PWA without a focus/visibility edge. BFCache
+    // restoration also resumes the existing JS heap, not the gateway boot.
+    // Probe first: closing a healthy socket can interrupt its in-flight turn.
+    const browserWake = isBrowserHostedDesktop()
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        onVisible()
+      }
+    }
+
+    if (browserWake) {
+      window.addEventListener('pageshow', onPageShow)
+      document.addEventListener('resume', onVisible)
+    }
+
     window.addEventListener('online', onOnline)
     document.addEventListener('visibilitychange', onVisible)
     // Focus nudge: Electron keeps document 'visible' while unfocused, and a
@@ -1925,6 +1940,10 @@ export function useGatewayBoot({
       offSelectedSession()
       offSessionOwnerHolds()
       window.removeEventListener('online', onOnline)
+      if (browserWake) {
+        window.removeEventListener('pageshow', onPageShow)
+        document.removeEventListener('resume', onVisible)
+      }
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onFocus)
       offPowerResume?.()

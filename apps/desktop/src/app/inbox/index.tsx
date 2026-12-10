@@ -12,9 +12,12 @@ import { ErrorState } from '@/components/ui/error-state'
 import { RowButton } from '@/components/ui/row-button'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
+import { enInbox } from '@/i18n/en_inbox'
 import { MINUTE, relativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { $activeConnectionId } from '@/store/connections'
 import {
+  $inboxAvailable,
   $inboxItems,
   $inboxLoaded,
   $inboxLoadError,
@@ -22,9 +25,11 @@ import {
   markInboxItemRead,
   refreshInbox
 } from '@/store/inbox'
+import { $inboxActivity } from '@/store/inbox-activity'
 import { notifyError } from '@/store/notifications'
-import { $activeGatewayProfile } from '@/store/profile'
+import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
 import { forgetSessionOwnerHintsForSession, requestSessionResume } from '@/store/session'
+import { canOpenSessionOwner } from '@/store/session-owner-open'
 import type { SessionInfo } from '@/types/hermes'
 
 import { openCronRun } from '../cron/open-cron-run'
@@ -68,7 +73,14 @@ export function InboxView(props: InboxViewProps) {
   const { locale, t } = useI18n()
   const navigate = useNavigate()
   const copy = t.inbox
-  const items = useStore($inboxItems)
+  const reports = useStore($inboxItems)
+  const activity = useStore($inboxActivity)
+  const available = useStore($inboxAvailable)
+  const connectionId = useStore($activeConnectionId)
+  const items = [
+    ...reports.map(report => ({ at: report.delivered_at, report })),
+    ...activity.map(entry => ({ at: entry.at, entry }))
+  ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   const loaded = useStore($inboxLoaded)
   const loadError = useStore($inboxLoadError)
   const profile = useStore($activeGatewayProfile)
@@ -93,7 +105,15 @@ export function InboxView(props: InboxViewProps) {
 
   // The sidebar's door for an untagged (active-profile) row: an explicit
   // resume, then focus it wherever it already is or load it into main.
+  const scopeIsActive = () =>
+    ($activeConnectionId.get() || 'local') === (connectionId || 'local') &&
+    normalizeProfileKey($activeGatewayProfile.get()) === normalizeProfileKey(profile)
+
   const open = (item: InboxItem) => {
+    if (!scopeIsActive()) {
+      return
+    }
+
     openCronRun(inboxRun(item, profile), id => {
       forgetSessionOwnerHintsForSession(id)
       requestSessionResume(id)
@@ -123,9 +143,9 @@ export function InboxView(props: InboxViewProps) {
           </Button>
         </Tip>
       }
-      tabs={[{ id: 'all', label: copy.title, meta: loaded ? items.length : null }]}
+      tabs={[{ id: 'all', label: copy.title, meta: loaded || items.length ? items.length : null }]}
     >
-      {!loaded && loadError ? (
+      {items.length === 0 && !loaded && loadError ? (
         <div className="grid h-full place-items-center px-6">
           <ErrorState title={copy.loadFailed}>
             <Button disabled={refreshing} onClick={() => void refresh()} size="sm" variant="outline">
@@ -133,7 +153,7 @@ export function InboxView(props: InboxViewProps) {
             </Button>
           </ErrorState>
         </div>
-      ) : !loaded ? (
+      ) : items.length === 0 && !loaded && available ? (
         <PageLoader label={copy.loading} />
       ) : items.length === 0 ? (
         // A page surface, like the sibling pages' empty states: the redesign caps the line width there.
@@ -144,53 +164,99 @@ export function InboxView(props: InboxViewProps) {
                 {t.sidebar.nav.cron}
               </Button>
             }
-            description={copy.emptyDesc}
+            description={copy.activityEmpty ?? enInbox.activityEmpty}
             title={copy.emptyTitle}
           />
         </div>
       ) : (
         <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
           <ul className="mx-auto flex max-w-3xl flex-col gap-px px-3 pb-2">
-            {items.map(item => (
-              <li key={item.session_id}>
-                <RowButton
-                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-(--chrome-action-hover) focus-visible:bg-(--chrome-action-hover) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40"
-                  onClick={() => open(item)}
-                >
-                  <span
-                    aria-label={item.unread ? copy.unread : undefined}
-                    className={cn(
-                      'mt-1.5 size-1.5 shrink-0 rounded-full',
-                      item.unread ? 'bg-(--ui-success)' : 'bg-transparent'
-                    )}
-                    role={item.unread ? 'status' : undefined}
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={cn(
-                          'min-w-0 truncate text-[0.8125rem]',
-                          item.unread ? 'font-semibold text-foreground' : 'font-medium text-(--ui-text-secondary)'
-                        )}
-                      >
-                        {item.job_name}
-                      </span>
-                      {item.running && (
-                        <Badge size="xs" variant="warn">
-                          {copy.running}
-                        </Badge>
+            {items.map(row => {
+              if ('entry' in row) {
+                const { entry } = row
+                const label =
+                  entry.kind === 'approval'
+                    ? (copy.approvalPending ?? enInbox.approvalPending)
+                    : (copy.replyReady ?? enInbox.replyReady)
+
+                return (
+                  <li key={`activity:${entry.id}`}>
+                    <RowButton
+                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-(--chrome-action-hover)"
+                      onClick={() => {
+                        const ownerRoute = {
+                          connectionId: connectionId || 'local',
+                          profile: normalizeProfileKey(profile)
+                        }
+                        // A scope switch may have been published before React repaints this row.
+                        if (!scopeIsActive() || !canOpenSessionOwner(entry.id, ownerRoute)) {
+                          return
+                        }
+
+                        requestSessionResume(entry.id, ownerRoute)
+                        openSession(entry.id, navigate, 'in-place', { workspaceMode: 'sessions', ownerRoute })
+                      }}
+                    >
+                      <Badge size="xs" variant={entry.kind === 'approval' ? 'warn' : 'default'}>
+                        {label}
+                      </Badge>
+                      <span className="min-w-0 flex-1 truncate text-[0.8125rem]">{entry.title || label}</span>
+                      {entry.at !== undefined && (
+                        <span className="shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)">
+                          {relativeTime(entry.at * 1000, now, locale)}
+                        </span>
                       )}
-                      <span className="ml-auto shrink-0 text-[0.6875rem] text-(--ui-text-tertiary) tabular-nums">
-                        {relativeTime(item.delivered_at * 1000, now, locale)}
+                    </RowButton>
+                  </li>
+                )
+              }
+
+              const item = row.report
+
+              return (
+                <li key={`report:${item.session_id}`}>
+                  <RowButton
+                    className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-(--chrome-action-hover) focus-visible:bg-(--chrome-action-hover) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40"
+                    onClick={() => open(item)}
+                  >
+                    <span
+                      aria-label={item.unread ? copy.unread : undefined}
+                      className={cn(
+                        'mt-1.5 size-1.5 shrink-0 rounded-full',
+                        item.unread ? 'bg-(--ui-success)' : 'bg-transparent'
+                      )}
+                      role={item.unread ? 'status' : undefined}
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            'min-w-0 truncate text-[0.8125rem]',
+                            item.unread ? 'font-semibold text-foreground' : 'font-medium text-(--ui-text-secondary)'
+                          )}
+                        >
+                          {item.job_name}
+                        </span>
+                        <Badge size="xs" variant="default">
+                          {copy.routineReport ?? enInbox.routineReport}
+                        </Badge>
+                        {item.running && (
+                          <Badge size="xs" variant="warn">
+                            {copy.running}
+                          </Badge>
+                        )}
+                        <span className="ml-auto shrink-0 text-[0.6875rem] text-(--ui-text-tertiary) tabular-nums">
+                          {relativeTime(item.delivered_at * 1000, now, locale)}
+                        </span>
+                      </span>
+                      <span className="line-clamp-2 text-xs leading-relaxed text-(--ui-text-tertiary)">
+                        {item.preview || copy.noPreview}
                       </span>
                     </span>
-                    <span className="line-clamp-2 text-xs leading-relaxed text-(--ui-text-tertiary)">
-                      {item.preview || copy.noPreview}
-                    </span>
-                  </span>
-                </RowButton>
-              </li>
-            ))}
+                  </RowButton>
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}

@@ -48,6 +48,7 @@ export const approval: Handler = ctx => {
       : undefined,
     command,
     description,
+    owner: { connectionId: request.connectionId ?? null, profile: request.profile },
     // The approval queue's own id — `approval.pending` / `approval.received` / `approval.respond` key on it.
     requestId: str(p.request_id) || undefined,
     serverRequestId: request.id,

@@ -5,7 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 import type * as Gateway from '@/store/gateway'
+import { requestGatewayForAgent } from '@/store/gateway'
+import { _resetInboxForTests } from '@/store/inbox'
+import { $activeGatewayProfile } from '@/store/profile'
+import { clearApprovalRequest, setApprovalRequest } from '@/store/prompts'
+import { $sessionResumeRequest, $sessions } from '@/store/session'
 import { providePortalPresentation } from '@/store/shell-presentation'
+import type { SessionInfo } from '@/types/hermes'
 
 import { CRON_ROUTE } from '../routes'
 
@@ -20,13 +26,18 @@ vi.mock('@/store/gateway', async importActual => ({
 afterEach(() => {
   cleanup()
   providePortalPresentation(atom(false))
+  $sessions.set([])
+  clearApprovalRequest()
+  $activeGatewayProfile.set('default')
+  _resetInboxForTests()
+  vi.mocked(requestGatewayForAgent).mockReset().mockResolvedValue({ items: [], unread_count: 0 })
 })
 
 function Where() {
   return <output aria-label="path">{useLocation().pathname}</output>
 }
 
-async function renderEmptyInbox(redesign: boolean) {
+async function renderInbox(redesign: boolean) {
   providePortalPresentation(atom(redesign))
   render(
     <MemoryRouter initialEntries={['/inbox']}>
@@ -40,12 +51,12 @@ async function renderEmptyInbox(redesign: boolean) {
 }
 
 it('says which routine results land here and where to check the rest', async () => {
-  await renderEmptyInbox(true)
+  await renderInbox(true)
 
   expect(screen.getByText('No results yet')).toBeTruthy()
   expect(
     screen.getByText(
-      "This Inbox shows results that this agent's routines send here. Check a routine's delivery settings and recent runs in Routines."
+      "Unread replies, scheduled reports, and pending approvals for this profile appear here."
     )
   ).toBeTruthy()
 
@@ -54,12 +65,57 @@ it('says which routine results land here and where to check the rest', async () 
 })
 
 it('gives the classic shell the same correction in its own words', async () => {
-  await renderEmptyInbox(false)
+  await renderInbox(false)
 
   expect(
     screen.getByText(
-      "This Inbox shows results that this profile's scheduled jobs send here. Check a job's delivery settings and recent runs in Scheduled jobs."
+      "Unread replies, scheduled reports, and pending approvals for this profile appear here."
     )
   ).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Scheduled jobs' })).toBeTruthy()
+})
+
+it('combines replies, approvals and scheduled reports, then opens the scoped chat', async () => {
+  const row = (id: string, title: string, profile: string) =>
+    ({ id, title, profile, last_active: 42, source: 'gui', unread: true }) as SessionInfo
+  $sessions.set([row('reply', 'My reply', 'default'), row('foreign', 'Other profile reply', 'other')])
+  setApprovalRequest({
+    sessionId: 'approval',
+    command: 'synthetic action',
+    description: 'fixture',
+    owner: { connectionId: null, profile: 'default' }
+  })
+  setApprovalRequest({
+    sessionId: 'foreign',
+    command: 'synthetic action',
+    description: 'fixture',
+    owner: { connectionId: 'other-gateway', profile: 'default' }
+  })
+  vi.mocked(requestGatewayForAgent).mockResolvedValue({
+    items: [{
+      delivered_at: 41,
+      job_id: 'sample-job',
+      job_name: 'Nightly summary',
+      preview: 'A scoped report',
+      running: false,
+      session_id: 'report',
+      unread: true
+    }],
+    unread_count: 1
+  })
+
+  await renderInbox(true)
+
+  expect(screen.getByText('Reply ready')).toBeTruthy()
+  expect(screen.getByRole('button', { name: /Approval needed/ })).toBeTruthy()
+  expect(screen.getByText('Nightly summary')).toBeTruthy()
+  expect(screen.queryByText('Other profile reply')).toBeNull()
+  expect(screen.getAllByRole('button', { name: /Approval needed/ })).toHaveLength(1)
+
+  fireEvent.click(screen.getByRole('button', { name: /My reply/ }))
+  expect($sessionResumeRequest.get()).toMatchObject({
+    ownerRoute: { connectionId: 'local', profile: 'default' },
+    sessionId: 'reply'
+  })
+  expect(screen.getByLabelText('path').textContent).not.toBe('/inbox')
 })

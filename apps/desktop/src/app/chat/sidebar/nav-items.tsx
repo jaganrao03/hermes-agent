@@ -2,7 +2,9 @@ import { useStore } from '@nanostores/react'
 import { useMemo } from 'react'
 
 import { Codicon } from '@/components/ui/codicon'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { $inboxAvailable } from '@/store/inbox'
+import { $inboxActivity } from '@/store/inbox-activity'
 import { type InterfaceMode, shownInMode } from '@/store/interface-mode'
 import { applySidebarNavPrefs } from '@/store/sidebar-nav'
 
@@ -80,7 +82,10 @@ export function useSidebarNavItems(
   interfaceMode: InterfaceMode,
   navPrefs: Parameters<typeof applySidebarNavPrefs>[1]
 ): SidebarNavItem[] {
-  const inboxAvailable = useStore($inboxAvailable)
+  const hasReports = useStore($inboxAvailable)
+  const hasChatActivity = useStore($inboxActivity).length > 0
+  // The browser Inbox also works without the scheduled-report RPC. Keep it discoverable when empty.
+  const inboxAvailable = isBrowserHostedDesktop() || hasReports || hasChatActivity
 
   return useMemo(
     () =>
