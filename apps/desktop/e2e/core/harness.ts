@@ -188,10 +188,10 @@ export function freePort(): Promise<number> {
 }
 
 /** `hermes <args>` in the sandbox, as an operator runs it. */
-export function hermesCli(sandbox: CoreSandbox, args: string[]): { code: number | null; output: string } {
+export function hermesCli(sandbox: CoreSandbox, args: string[], extraEnv?: Record<string, string>): { code: number | null; output: string } {
   const result = spawnSync(process.env.HERMES_E2E_PYTHON || 'python3', ['-m', 'hermes_cli.main', ...args], {
     cwd: REPO_ROOT,
-    env: coreAppEnv(sandbox),
+    env: coreAppEnv(sandbox, extraEnv),
     encoding: 'utf8',
     timeout: 180_000
   })

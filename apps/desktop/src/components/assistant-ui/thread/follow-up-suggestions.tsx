@@ -2,7 +2,6 @@ import { useAuiState } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
 import { type FC, useEffect, useMemo, useState } from 'react'
 
-import { pluginRest } from '@/api/plugins'
 import { requestComposerGetDraft, requestComposerInsert, requestComposerSubmit } from '@/app/chat/composer/focus'
 import { useComposerScope } from '@/app/chat/composer/scope'
 import { Button } from '@/components/ui/button'
@@ -21,61 +20,9 @@ import {
   setAutoContinue
 } from '@/store/auto-continue'
 
-interface ContextMessage { role: 'user' | 'assistant'; content: string }
-interface NextPromptSuggestion { text?: string; timestamp?: number }
-interface NextPromptResponse {
-  suggestion?: null | NextPromptSuggestion
-  suggestions?: null | NextPromptSuggestion[]
-  error?: unknown
-  status?: string
-  timestamp?: number
-}
+import { type ContextMessage, useFollowUpResult } from './use-follow-up-result'
 
-/**
- * Read the stored turn's chips.
- *
- * With a turn time (the latest user message's gateway timestamp), a row is only
- * usable when it was generated at or after that message — otherwise it is the
- * PREVIOUS turn's row, and showing it under a newer reply strands every answer
- * with the last answer's chips. Without one, accept anything: there is nothing
- * to compare against.
- */
-export const parseNextPromptSuggestions = (value: unknown, freshAfter?: number): string[] => {
-  if (!value || typeof value !== 'object') {return []}
-  const response = value as NextPromptResponse
-  const candidates = Array.isArray(response.suggestions) ? response.suggestions : [response.suggestion]
-  const suggestions: string[] = []
-  const seen = new Set<string>()
-
-  const usable = (timestamp: number | undefined): boolean =>
-    freshAfter === undefined || (typeof timestamp === 'number' && timestamp >= freshAfter)
-
-  for (const candidate of candidates) {
-    const text = typeof candidate?.text === 'string' ? candidate.text.trim() : ''
-
-    const timestamp = typeof candidate?.timestamp === 'number' && Number.isFinite(candidate.timestamp)
-      ? candidate.timestamp : undefined
-
-    const key = text.toLowerCase()
-
-    if (!text || text.length > 120 || seen.has(key) || !usable(timestamp)) {continue}
-
-    suggestions.push(text)
-    seen.add(key)
-
-    if (suggestions.length >= 3) {break}
-  }
-
-  return suggestions
-}
-
-/** Cached-row poll interval, and how long we wait for one before generating. */
-const POLL_MS = 400
-const POLL_ATTEMPTS = 25
-// A pending lease can remain valid for 90 seconds in the plugin store.
-const PENDING_POLL_ATTEMPTS = 225
-/** Backoff between generation attempts; nothing is ever surfaced about them. */
-const RETRY_DELAYS = [2_000, 6_000, 15_000]
+export { parseNextPromptSuggestions } from './use-follow-up-result'
 
 interface FollowUpSuggestionsProps {
   sessionId: string
@@ -120,10 +67,6 @@ const useSettledThreadContext = (): ContextMessage[] | null => {
 
 /**
  * Follow-up chips under the latest settled reply.
- *
- * Failures are deliberately invisible: a stale route, a rate limit or an
- * offline gateway just means no chips, never an error banner under Jagan's
- * answer. Generation is retried quietly in the background instead.
  */
 export const FollowUpSuggestions: FC<FollowUpSuggestionsProps> = props =>
   // A caller-supplied transcript (tests, and any embedding that already has the
@@ -145,142 +88,10 @@ const FollowUpSuggestionsLive: FC<FollowUpSuggestionsProps> = props => {
 
 const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSessionId, freshAfter, messages, sessionId }) => {
   const scope = useComposerScope()
-  const [suggestions, setSuggestions] = useState<string[]>([])
-  const [loading, setLoading] = useState(false)
   const autoOn = useStore($autoContinue)
   const [autoSteps, setAutoSteps] = useState(() => autoContinueSteps(sessionId))
-  // The context is small and only supplied for a settled reply. An equivalent
-  // array from a rerender must not restart generation or exhaust model limits.
   const contextKey = JSON.stringify(messages ?? [])
-
-  useEffect(() => {
-    let current = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const context = JSON.parse(contextKey) as ContextMessage[]
-    const sessionIds = [...new Set([sessionId, fallbackSessionId].filter((id): id is string => Boolean(id)))]
-
-    const sleep = (ms: number): Promise<void> => new Promise(resolve => { timer = setTimeout(resolve, ms) })
-
-    const fresh = (timestamp: number | undefined): boolean =>
-      freshAfter === undefined || (typeof timestamp === 'number' && timestamp >= freshAfter)
-
-    /** Publish chips (true) or report a definitive "no suggestions" (true) or a miss (false). */
-    const settle = (result: NextPromptResponse): boolean => {
-      const next = parseNextPromptSuggestions(result, freshAfter)
-
-      if (next.length > 0) {
-        setSuggestions(next)
-        setLoading(false)
-
-        return true
-      }
-
-      if (result.status === 'empty' && fresh(result.timestamp)) {
-        setLoading(false)
-
-        return true
-      }
-
-      return false
-    }
-
-    /** One pass over the candidate session ids. */
-    const readCached = async (): Promise<'settled' | 'pending' | 'miss'> => {
-      let pending = false
-
-      for (const candidateSessionId of sessionIds) {
-        try {
-          const result = await pluginRest<NextPromptResponse>('next-prompt',
-            `/suggestion?session_id=${encodeURIComponent(candidateSessionId)}`, { timeoutMs: 3_000 })
-
-          if (!current) {return 'settled'}
-
-          if (settle(result)) {return 'settled'}
-          pending ||= result.status === 'pending' && fresh(result.timestamp)
-        } catch {
-          // A failing id must not hide a working one, and never reaches the UI.
-        }
-      }
-
-      return pending ? 'pending' : 'miss'
-    }
-
-    const pollCached = async (): Promise<boolean> => {
-      let misses = 0
-      let pendingDeadline: number | undefined
-
-      while (current) {
-        const status = await readCached()
-
-        if (!current || status === 'settled') {return true}
-
-        if (status === 'pending') {
-          misses = 0
-          pendingDeadline ??= Date.now() + PENDING_POLL_ATTEMPTS * POLL_MS
-        } else {
-          misses += 1
-
-          if (misses >= POLL_ATTEMPTS) {break}
-        }
-
-        if (pendingDeadline !== undefined && Date.now() >= pendingDeadline) {break}
-        await sleep(POLL_MS)
-      }
-
-      return !current
-    }
-
-    const run = async (): Promise<void> => {
-      // 1. Wait for a hook write, including an in-flight generation lease.
-      if (await pollCached()) {return}
-
-      // 2. Nothing stored: ask for suggestions for this transcript (an opened
-      //    historical session, or a profile whose hook never ran).
-      if (context.length < 2) {
-        setLoading(false)
-
-        return
-      }
-
-      for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt += 1) {
-        try {
-          const result = await pluginRest<NextPromptResponse>('next-prompt', '/generate', {
-            method: 'POST', timeoutMs: 90_000,
-            body: { session_id: sessionId, messages: context, fresh_after: freshAfter }
-          })
-
-          if (!current) {return}
-
-          if (settle(result)) {return}
-
-          if (result.status === 'pending' && fresh(result.timestamp) && await pollCached()) {return}
-        } catch {
-          // Silent: the chips simply do not appear.
-        }
-
-        if (!current) {return}
-
-        const delay = RETRY_DELAYS[attempt]
-
-        if (delay === undefined) {break}
-        await sleep(delay)
-      }
-
-      setLoading(false)
-    }
-
-    setSuggestions([])
-    setLoading(true)
-
-    if (sessionIds.length > 0) {void run()}
-    else {setLoading(false)}
-
-    return () => {
-      current = false
-
-      if (timer !== undefined) {clearTimeout(timer)}
-    }
-  }, [contextKey, fallbackSessionId, freshAfter, sessionId])
+  const { result, retry, retrying, suggestions } = useFollowUpResult({ contextKey, fallbackSessionId, freshAfter, sessionId })
 
   /**
    * Auto-continue: send the first chip once this reply settles, so a chain of
@@ -361,9 +172,18 @@ const FollowUpSuggestionsBody: FC<FollowUpSuggestionsProps> = ({ fallbackSession
     )
   }
 
-  if (!loading) {return null}
+  if (result === 'idle' || (result === 'loading' && !retrying)) {return null}
+
+  const statusLabel = result === 'failed' ? 'Couldn’t load follow-up suggestions.'
+    : result === 'empty' ? 'No follow-up suggestions.'
+    : 'Retrying follow-up suggestions…'
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-(--message-text-indent) pb-1" data-slot="assistant-follow-up-suggestions" />
+    <div className="flex flex-wrap items-center gap-1.5 px-(--message-text-indent) pb-1" data-slot="assistant-follow-up-suggestions">
+      <span className="text-xs text-muted-foreground" role="status">{statusLabel}</span>
+      {result === 'failed' && (
+        <Button onClick={retry} size="xs" type="button" variant="ghost">Retry</Button>
+      )}
+    </div>
   )
 }

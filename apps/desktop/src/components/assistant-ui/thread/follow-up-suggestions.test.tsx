@@ -68,30 +68,36 @@ describe('FollowUpSuggestions', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(screen.queryByRole('button', { name: 'Show an example' })).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('No follow-up suggestions.')
   })
 
-  it('renders nothing at all when the request fails', async () => {
+  it('offers Retry after the transport retry budget is exhausted', async () => {
     vi.useFakeTimers()
     vi.mocked(pluginRest).mockRejectedValue(new Error('HTTP 503'))
-    const { container } = render(<FollowUpSuggestions messages={messages} sessionId="session-1" />)
+    render(<FollowUpSuggestions messages={messages} sessionId="session-1" />)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
 
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.queryByRole('status')).toBeNull()
-    expect(container.textContent).toBe('')
+    expect(screen.getByRole('status').textContent).toBe('Couldn’t load follow-up suggestions.')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
-  it('stays silent when the backend reports an error for generation', async () => {
+  it('retries a cached failure for this reply without sending a chat message', async () => {
     vi.useFakeTimers()
-    vi.mocked(pluginRest).mockResolvedValue({ suggestion: null, suggestions: [], error: { kind: 'auth', timestamp: 101 } } as never)
-    const { container } = render(<FollowUpSuggestions freshAfter={100} messages={messages} sessionId="session-1" />)
+    vi.mocked(pluginRest).mockImplementation(async (_plugin: string, path: string) => (path === '/generate'
+      ? { suggestions: [{ text: 'Test the parser', timestamp: 102 }] }
+      : { status: 'failed', timestamp: 101, suggestions: [], error: { kind: 'auth', timestamp: 101 } }) as never)
+    render(<FollowUpSuggestions freshAfter={100} messages={messages} sessionId="session-1" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(vi.mocked(pluginRest).mock.calls.filter((call: [string, string, ...unknown[]]) => call[1] === '/generate')).toHaveLength(0)
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(180_000) })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    expect(container.textContent).toBe('')
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(vi.mocked(pluginRest).mock.calls.filter((call: [string, string, ...unknown[]]) => call[1] === '/generate')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Test the parser' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Auto' }).getAttribute('aria-pressed')).toBe('false')
+    expect(requestComposerSubmit).not.toHaveBeenCalled()
   })
 
   it('retries generation quietly after a failed attempt and then shows the chips', async () => {
@@ -323,11 +329,11 @@ describe('FollowUpSuggestions', () => {
       timestamp: now + 1
     } as never)
 
-    const { container } = render(<FollowUpSuggestions fallbackSessionId="runtime-session" freshAfter={now} messages={[]} sessionId="stored-session" />)
+    render(<FollowUpSuggestions fallbackSessionId="runtime-session" freshAfter={now} messages={[]} sessionId="stored-session" />)
     await act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
 
     expect(screen.queryByRole('button', { name: 'Persisted prompt' })).toBeNull()
-    expect(container.textContent).toBe('')
+    expect(screen.getByRole('status').textContent).toBe('No follow-up suggestions.')
   })
 
   it('drops a stored row once it is older than a day', async () => {

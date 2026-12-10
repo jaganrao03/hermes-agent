@@ -92,6 +92,12 @@ export async function buildWebapp({ source, workspace, out }) {
       build: { outDir: product, emptyOutDir: true, manifest: manifestName },
     })
     if (!existsSync(join(product, 'index.html'))) throw new Error('Webapp build did not produce index.html')
+    // The service worker is an unversioned entry point, not an inherited chunk.
+    // A release must serve the worker that belongs to this renderer.
+    const worker = 'notification-worker.js'
+    if (!readFileSync(join(product, worker)).equals(readFileSync(join(workspace, app, 'public', worker)))) {
+      throw new Error('Webapp build produced a notification worker that differs from its source')
+    }
     // Before the receipt, whose output hash covers the kept files too.
     keepPreviousGeneration(out, product)
     recordProduct({ source, product: 'webapp', out: product, inputs })

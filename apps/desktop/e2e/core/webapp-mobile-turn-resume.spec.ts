@@ -3,6 +3,9 @@
  *  1) backgrounding / OS tab suspension (visibility hidden + dropped WebSocket) and foreground wake, and
  *  2) closing the mobile tab mid-reply and reopening the same chat URL in a brand-new tab behind cookie auth.
  *
+ * Also exercises network reconnect and foldable resizing. HERMES_E2E_WEBAPP_UPDATE_DIST
+ * opts in to publishing a second build during the journey.
+ *
  * Uses the real built Webapp renderer (`pnpm run build:webapp`), a real cookie-gated profile gateway behind
  * a local TCP proxy, and real Chromium at 390x844 touch geometry. Only the model is scripted.
  */
@@ -98,6 +101,11 @@ test('390px mobile Webapp resumes an active turn across background suspension an
 
   const provider = await startScriptedProvider()
   const sandbox = createCoreSandbox('webapp-mobile-resume')
+  const updateDist = process.env.HERMES_E2E_WEBAPP_UPDATE_DIST
+  const servedDist = updateDist ? path.join(sandbox.root, 'served-renderer') : undefined
+  if (servedDist) {
+    fs.cpSync(process.env.HERMES_E2E_WEBAPP_DIST || path.join(DESKTOP_ROOT, 'dist-webapp'), servedDist, { recursive: true })
+  }
   writeProviderHome(sandbox.hermesHome, provider.url)
   const port = await freePort()
   const proxy = await startTcpProxy(port)
@@ -116,10 +124,12 @@ test('390px mobile Webapp resumes an active turn across background suspension an
 
   const holdBg = gate()
   const holdReopen = gate()
+  const holdOffline = gate()
   let browser: Browser | null = null
 
   try {
-    const started = hermesCli(sandbox, ['webapp', '--no-open', '--skip-build'])
+    const started = hermesCli(sandbox, ['webapp', '--no-open', '--skip-build'],
+      servedDist ? { HERMES_WEBAPP_DIST: servedDist } : undefined)
     expect(started.code, started.output).toBe(0)
 
     browser = await chromium.launch({ executablePath: process.env.HERMES_E2E_CHROMIUM || undefined })
@@ -176,6 +186,8 @@ test('390px mobile Webapp resumes an active turn across background suspension an
 
     const socketsBeforeBg = ws.sockets.length
     await setPageVisibility(page, 'hidden')
+    const lifecycle = await context.newCDPSession(page)
+    await lifecycle.send('Page.setWebLifecycleState', { state: 'frozen' })
     expect(proxy.dropAll()).toBeGreaterThanOrEqual(1)
 
     holdBg.open()
@@ -185,6 +197,7 @@ test('390px mobile Webapp resumes an active turn across background suspension an
 
     suspended = false
     await page.unroute(`${origin}/api/webapp/socket-ticket*`)
+    await lifecycle.send('Page.setWebLifecycleState', { state: 'active' })
     // Chromium can resume a frozen page without emitting focus/visibilitychange.
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
@@ -237,6 +250,113 @@ test('390px mobile Webapp resumes an active turn across background suspension an
     await send(reopened, `${U(3)} follow up`, 'Enter', reopenedWs)
     await expect(threadViewport(reopened)).toContainText('interactive after reopen', { timeout: 60_000 })
 
+    // A foreground network outage must preserve both the active reply and a separate unsent draft.
+    const draft = `Unsent draft ${nonce}`
+    provider.script(U(4), [{ holdAfterFirstChunk: holdOffline, text: [`${A(4)} `, 'finished after network change'] }])
+    await send(reopened, `${U(4)} survive network change`, 'Enter', reopenedWs)
+    await provider.streamStarted(U(4))
+    await expect(threadViewport(reopened)).toContainText(A(4))
+    await composer(reopened).fill(draft)
+
+    const entry = () => reopened.locator('script[type="module"][src*="assets/"]').getAttribute('src')
+    const oldEntry = await entry()
+    if (servedDist && updateDist) {
+      if (!oldEntry) {throw new Error('Expected a versioned entry module')}
+      const workerUrl = `${origin}/notification-worker.js`
+      const previousWorker = (await (await reopened.request.get(workerUrl)).body())
+      const nextWorker = fs.readFileSync(path.join(updateDist, 'notification-worker.js'))
+      expect(previousWorker.equals(nextWorker), 'updates must exercise two worker versions').toBe(false)
+      const oldEntryBytes = await (await reopened.request.get(new URL(oldEntry, origin).href)).body()
+      await reopened.evaluate(async () => {
+        await navigator.serviceWorker.register('/notification-worker.js')
+        await navigator.serviceWorker.ready
+      })
+      // Publish new assets and worker while keeping old chunks available. Index commits last.
+      for (const item of fs.readdirSync(updateDist).filter(name => name !== 'index.html')) {
+        fs.cpSync(path.join(updateDist, item), path.join(servedDist, item), { recursive: true })
+      }
+      fs.copyFileSync(path.join(updateDist, 'index.html'), path.join(servedDist, 'index.html'))
+      const worker = await reopened.request.get(workerUrl)
+      expect(worker.headers()['cache-control']).toContain('no-store')
+      expect((await worker.body()).equals(nextWorker)).toBe(true)
+      expect((await (await reopened.request.get(new URL(oldEntry, origin).href)).body()).equals(oldEntryBytes)).toBe(true)
+      // Force Chrome to perform its normal worker update now, rather than waiting for its timer.
+      expect(await reopened.evaluate(async () => {
+        const reg = await navigator.serviceWorker.ready
+        const previous = reg.active
+        await reg.update()
+        const next = reg.installing ?? reg.waiting ?? reg.active
+        if (!next || next === previous) {return false}
+        if (next.state !== 'activated') {
+          await new Promise<void>(resolve => next.addEventListener('statechange', () => {
+            if (next.state === 'activated' || next.state === 'redundant') {resolve()}
+          }))
+        }
+        return next.state === 'activated'
+      })).toBe(true)
+      const usage = reopened.getByTestId('usage-donut')
+      await expect.poll(async () => {
+        await reopened.evaluate(() => window.dispatchEvent(new Event('focus')))
+        return (await usage.getAttribute('aria-label')) ?? ''
+      }).toContain('Update available')
+      await usage.click()
+      await reopened.getByRole('button', { name: 'Reload to update' }).click()
+      await expect(reopened.getByText('Finish the current turn or save your draft before updating.')).toBeVisible()
+      await reopened.keyboard.press('Escape')
+      expect(await entry()).toBe(oldEntry)
+      await expect(composer(reopened)).toHaveText(draft)
+    }
+
+    await context.setOffline(true)
+    await expect.poll(() => reopened.evaluate(() => navigator.onLine)).toBe(false)
+    expect(proxy.dropAll()).toBeGreaterThanOrEqual(1)
+    holdOffline.open()
+    await expect.poll(() => provider.completions.some(c => c.marker === U(4) && c.finished)).toBe(true)
+    await context.setOffline(false)
+    await expect.poll(() => reopened.evaluate(() => navigator.onLine)).toBe(true)
+    await expect(threadViewport(reopened)).toContainText(`${A(4)} finished after network change`)
+    await expect(composer(reopened)).toHaveText(draft)
+    expect(await markerBubbleCount(reopened, U(4))).toBe(1)
+    expect(await markerBubbleCount(reopened, A(4))).toBe(1)
+    await composer(reopened).fill('')
+    if (servedDist && updateDist) {
+      // Exercise the shipped component through the real renderer/gateway bridge.
+      // Only the follow-up service responses are scripted; Retry must not send chat.
+      let generations = 0
+      let noSuggestions = false
+      await context.route('**/api/plugins/next-prompt/**', async route => {
+        const timestamp = Math.ceil(Date.now() / 1000)
+        if (route.request().method() === 'POST') {
+          generations += 1
+          await route.fulfill({ json: { status: 'ready', timestamp, suggestions: [{ text: 'Check the result', timestamp }] } })
+        } else {
+          await route.fulfill({ json: { status: noSuggestions ? 'empty' : 'failed', timestamp, suggestions: [] } })
+        }
+      })
+      await reopened.getByTestId('usage-donut').click()
+      await reopened.getByRole('button', { name: 'Reload to update' }).click()
+      await expect.poll(entry).not.toBe(oldEntry)
+      await expect(threadViewport(reopened)).toContainText(`${A(4)} finished after network change`)
+      expect(await markerBubbleCount(reopened, U(4))).toBe(1)
+      expect(await markerBubbleCount(reopened, A(4))).toBe(1)
+      await expect(reopened.getByText('Couldn’t load follow-up suggestions.')).toBeVisible()
+      expect(generations).toBe(0)
+      await reopened.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect(reopened.getByRole('button', { name: 'Check the result' })).toBeVisible()
+      await expect(reopened.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute('aria-pressed', 'false')
+      expect(generations).toBe(1)
+      expect((await renderedTranscript(reopened)).bubbles.some(bubble =>
+        bubble.role === 'user' && bubble.text.includes('Check the result')
+      )).toBe(false)
+      noSuggestions = true
+      provider.script(U(5), [{ text: [`${A(5)} no follow-up needed`] }])
+      await send(reopened, `${U(5)} finish the test`, 'Enter', reopenedWs)
+      await expect(threadViewport(reopened)).toContainText(A(5))
+      await expect(reopened.getByText('No follow-up suggestions.', { exact: true })).toBeVisible()
+      await expect(reopened.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
+      expect(generations).toBe(1)
+    }
+
     // Reload into the Portal presentation, then unfold without reloading. The docked
     // Sessions pane must sit beside Chat, not cover it; folding restores the drawer.
     const foldable = new URL(chatUrl)
@@ -246,6 +366,7 @@ test('390px mobile Webapp resumes an active turn across background suspension an
     await expect(composer(reopened)).toBeVisible({ timeout: 60_000 })
     const sessions = reopened.getByRole('region', { name: 'Agents', exact: true })
     await expect(sessions).toBeHidden()
+    await composer(reopened).fill(draft)
     await reopened.setViewportSize({ width: 850, height: 844 })
     await expect(sessions).toBeVisible({ timeout: 15_000 })
     const sidebar = await sessions.boundingBox()
@@ -255,11 +376,13 @@ test('390px mobile Webapp resumes an active turn across background suspension an
     }
     expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(chat.x)
     await expect(threadViewport(reopened)).toContainText(A(3))
+    await expect(composer(reopened)).toHaveText(draft)
 
     await reopened.setViewportSize({ width: 390, height: 844 })
     await expect(sessions).toBeHidden()
     await expect(composer(reopened)).toBeVisible({ timeout: 60_000 })
     await expect(threadViewport(reopened)).toContainText(A(3))
+    await expect(composer(reopened)).toHaveText(draft)
 
     await reopened.setViewportSize({ width: 850, height: 844 })
     await reopened.getByRole('button', { name: 'Inbox', exact: true }).first().click()
@@ -268,6 +391,7 @@ test('390px mobile Webapp resumes an active turn across background suspension an
   } finally {
     holdBg.open()
     holdReopen.open()
+    holdOffline.open()
     await browser?.close().catch(() => undefined)
     await proxy.close().catch(() => undefined)
 
