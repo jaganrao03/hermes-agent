@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
+import { $webappBuildStatus } from '@/lib/browser-bundle-freshness'
 import { cn } from '@/lib/utils'
 import { $usageLimits, loadUsageLimits } from '@/store/usage-limits'
 
@@ -29,6 +30,7 @@ const TONE_STROKE: Record<LimitTone, string> = {
 export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?: boolean; provider: string }) {
   const { composer: copy } = useI18n().t
   const state = useStore($usageLimits)
+  const updateAvailable = useStore($webappBuildStatus)?.updateAvailable
   // The model pill falls back to the live session provider when the chat-bar snapshot has none yet;
   // the donut must resolve the same provider or it vanishes exactly when the pill still shows one.
   const viewProvider = useStore(useSessionView().$provider)
@@ -50,8 +52,8 @@ export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?
       <Tip label={detail ?? copy.usageLimits} side="top">
         <PopoverTrigger asChild>
           <Button
-            aria-label={label}
-            className="size-(--composer-control-size) shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)"
+            aria-label={updateAvailable ? `${label} · ${copy.webappBuildUpdate}` : label}
+            className="relative size-(--composer-control-size) shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)"
             data-testid="usage-donut"
             disabled={disabled}
             type="button"
@@ -80,6 +82,7 @@ export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?
                 />
               )}
             </svg>
+            {updateAvailable && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500" />}
           </Button>
         </PopoverTrigger>
       </Tip>

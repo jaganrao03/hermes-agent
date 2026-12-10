@@ -1,3 +1,5 @@
+import { atom, readonlyType } from 'nanostores'
+
 import type { HermesApiRequest } from '@/global'
 
 const PATH = '/api/webapp/build'
@@ -11,6 +13,18 @@ const LOOP_GUARD_KEY = 'hermes:webapp:bundle-reload'
 const ENTRY_ASSET_RE = /type="module"[^>]*src="[^"]*?assets\/([A-Za-z0-9_.-]+\.js)"/
 
 type Api = <T>(request: HermesApiRequest) => Promise<T>
+type ReloadResult = 'reloading' | 'unsafe' | 'cooldown' | 'unavailable'
+
+interface BuildStatus {
+  loaded: string
+  published: string | null
+  checked: boolean
+  updateAvailable: boolean
+  reload: () => ReloadResult
+}
+
+const buildStatus = atom<BuildStatus | null>(null)
+export const $webappBuildStatus = readonlyType(buildStatus)
 
 /** The hashed entry module this document loaded, or null on the dev server (`/src/entry.ts`). */
 export function loadedEntryAsset(doc: Document = document): string | null {
@@ -34,22 +48,22 @@ export interface BundleFreshnessBridge {
 export interface BundleFreshnessOptions {
   /** The SPA document's own URL, read when the backend has no build route yet. */
   indexPath?: string
+  autoReload?: boolean
   canReload?: () => boolean
   reload?: () => void
   storage?: Storage
 }
 
 /**
- * Reload this tab when the server starts serving a different bundle than the one it loaded.
+ * Detect when the server starts serving a different bundle than this tab loaded.
  *
  * An installed Webapp on a phone is backgrounded, not reloaded: it can keep running a
  * bundle from hours ago, so a shipped fix looks inert on the device while the same build
  * behaves on the desktop. Polling the served build (plus focus and visibility, which is
  * exactly when a phone comes back) closes that gap without asking the user for a hard reload.
  *
- * The poll doubles as the device's build report: the gateway logs which module the client
- * loaded, its viewport width, its narrow-viewport flag and its open overlays, which is the
- * only way to see a phone's rendering state without taking the phone over.
+ * The renderer reports its loaded module and viewport with the poll. Whether that
+ * report is recorded depends on the gateway version; the build UI works without logging.
  */
 export function createBundleFreshness(api: Api, options: BundleFreshnessOptions = {}): BundleFreshnessBridge {
   const mine = loadedEntryAsset()
@@ -88,6 +102,26 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
     }
   }
 
+  const requestReload = (): ReloadResult => {
+    if (stopped || strikes < STRIKES_REQUIRED) {
+      return 'unavailable'
+    }
+    if (options.canReload?.() === false) {
+      return 'unsafe'
+    }
+    if (!reloadAllowed()) {
+      return 'cooldown'
+    }
+    stop()
+    rememberReload()
+    reload()
+    return 'reloading'
+  }
+
+  const showStatus = (published: string | null, checked: boolean) => {
+    buildStatus.set({ checked, loaded: mine, published, reload: requestReload, updateAvailable: strikes >= STRIKES_REQUIRED })
+  }
+
   const report = () => {
     const overlays = Array.from(document.querySelectorAll('[data-narrow-overlay]'))
       .map(node => node.getAttribute('data-narrow-overlay') ?? '')
@@ -110,26 +144,17 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
     checking = true
     const served = await readServedAsset(api, indexPath, report()).finally(() => { checking = false })
 
-    if (stopped || !served || document.visibilityState !== 'visible') {
+    if (stopped || document.visibilityState !== 'visible') {
       return
     }
 
-    if (served === mine) {
-      strikes = 0
-
-      return
-    }
-
-    strikes = lastCandidate === served ? strikes + 1 : 1
+    strikes = !served || served === mine ? 0 : lastCandidate === served ? strikes + 1 : 1
     lastCandidate = served
+    showStatus(served, true)
 
-    if (strikes < STRIKES_REQUIRED || !reloadAllowed() || options.canReload?.() === false) {
-      return
+    if (options.autoReload !== false) {
+      requestReload()
     }
-
-    stop()
-    rememberReload()
-    reload()
   }
 
   const timer = window.setInterval(() => void check(), POLL_MS)
@@ -142,7 +167,11 @@ export function createBundleFreshness(api: Api, options: BundleFreshnessOptions 
     window.clearInterval(timer)
     window.removeEventListener('focus', kick)
     document.removeEventListener('visibilitychange', kick)
+    if (buildStatus.get()?.reload === requestReload) {
+      buildStatus.set(null)
+    }
   }
+  showStatus(null, false)
   kick()
 
   return { stop }
@@ -164,7 +193,8 @@ async function readServedAsset(api: Api, indexPath: string, report: string): Pro
   try {
     const response = await fetch(`${indexPath}${indexPath.includes('?') ? '&' : '?'}${report}`, {
       cache: 'no-store',
-      headers: { accept: 'text/html' }
+      headers: { accept: 'text/html' },
+      signal: AbortSignal.timeout(8_000)
     })
 
     if (!response.ok) {

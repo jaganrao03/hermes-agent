@@ -379,6 +379,7 @@ export function installBrowserDesktopBridge(): boolean {
     installPwaPushBridge()
   }
   const freshness = createBundleFreshness(api, {
+    autoReload: false,
     canReload: () =>
       !$busy.get() &&
       !$composerDraft.get().trim() &&
