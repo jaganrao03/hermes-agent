@@ -23,6 +23,7 @@ import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
+import { isHandheldBrowser } from '@/lib/platform'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
@@ -82,6 +83,7 @@ import { useComposerUndo } from './hooks/use-composer-undo'
 import { useComposerUrlDialog } from './hooks/use-composer-url-dialog'
 import { useComposerVoice } from './hooks/use-composer-voice'
 import { useEmojiCompletions } from './hooks/use-emoji-completions'
+import { useHandheldReturn } from './hooks/use-handheld-return'
 import { useComposerMicroActions } from './hooks/use-micro-actions'
 import { useMiddlewareSubmit } from './hooks/use-middleware-submit'
 import { useSlashCompletions } from './hooks/use-slash-completions'
@@ -911,6 +913,8 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
+  const handleHandheldReturn = useHandheldReturn(editorRef, composingRef, recordUndoPoint, scheduleFlushEditorToDraft)
+
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -922,6 +926,10 @@ export function ChatBar({
     // not composing, trust it and recover.
     if (composingRef.current && !event.nativeEvent.isComposing) {
       clearComposing()
+    }
+
+    if (handleHandheldReturn(event)) {
+      return
     }
 
     // IME composition: Enter confirms composed text, not a message submission.
@@ -1438,6 +1446,7 @@ export function ChatBar({
       <div
         aria-disabled={inputDisabled ? true : undefined}
         aria-label={surfaceMode.label}
+        aria-multiline="true"
         aria-placeholder={surfaceMode.label}
         {...composerTextEntryProps(touchPointer)}
         {...tapFocus}
@@ -1455,6 +1464,7 @@ export function ChatBar({
         data-placeholder={placeholder}
         data-slot={RICH_INPUT_SLOT}
         dir={textDirection}
+        enterKeyHint={isHandheldBrowser() ? 'enter' : 'send'}
         onBeforeInput={handleEditorBeforeInput}
         {...blurCompositionHandlers}
         onCut={handleCut}

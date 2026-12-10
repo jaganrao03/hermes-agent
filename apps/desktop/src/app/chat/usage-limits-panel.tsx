@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { $usageLimits, loadUsageLimits } from '@/store/usage-limits'
 
 import { type LimitTone, visibleLimitProviders } from './usage-limits-model'
+import { WebappBuildFooter } from './webapp-build-footer'
 
 const TONE_FILL: Record<LimitTone, string> = {
   ok: 'bg-primary',
@@ -82,6 +83,7 @@ export function UsageLimitsPanel() {
           </div>
         ))}
       </div>
+      <WebappBuildFooter />
     </section>
   )
 }
