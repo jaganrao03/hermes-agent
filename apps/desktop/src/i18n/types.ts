@@ -3177,6 +3177,14 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     usageOffPeak: string
     usageLimits: string
     usageLimitsRefresh: string
+    webappBuildLoaded: string
+    webappBuildPublished: string
+    webappBuildChecking: string
+    webappBuildUnknown: string
+    webappBuildUpdate: string
+    webappBuildReload: string
+    webappBuildReloadUnsafe: string
+    webappBuildReloadCooldown: string
     usageLimitsLoading: string
     usageLimitsError: string
     usageLimitsNone: string

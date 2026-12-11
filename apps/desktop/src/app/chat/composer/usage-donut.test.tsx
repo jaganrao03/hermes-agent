@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PRIMARY_SESSION_VIEW, SessionViewProvider } from '@/app/chat/session-view'
 import { I18nProvider } from '@/i18n'
+import { createBundleFreshness } from '@/lib/browser-bundle-freshness'
 import { resetUsageLimits } from '@/store/usage-limits'
 
 import { UsageDonut } from './usage-donut'
@@ -37,6 +38,27 @@ const row = (provider: string, name: string, over = {}) => ({
 })
 
 describe('UsageDonut', () => {
+  it('shows the loaded build inside the ring even if the published build differs and quota is absent', async () => {
+    const entry = window.document.createElement('script')
+    entry.type = 'module'
+    entry.src = '/assets/index-Ab39xyz8.js'
+    window.document.head.append(entry)
+    const freshness = createBundleFreshness(async <T,>() => ({ asset: 'index-Newer123.js' }) as T)
+    try {
+      api.mockResolvedValue({ providers: [] })
+      renderDonut('')
+      const button = await screen.findByTestId('usage-donut')
+      expect(button.querySelector('svg text')?.textContent).toBe('Ab39')
+      expect(button.getAttribute('aria-label')).toContain('index-Ab39xyz8.js')
+      fireEvent.click(button)
+      expect(await screen.findByText('index-Ab39xyz8.js')).toBeTruthy()
+      expect(await screen.findByText('index-Newer123.js')).toBeTruthy()
+    } finally {
+      freshness.stop()
+      entry.remove()
+    }
+  })
+
   it('draws an arc for the current provider and fetches once', async () => {
     api.mockResolvedValue({ providers: [row('anthropic', 'Anthropic', { windows: [win('Current week', 17)] })] })
     render(<UsageDonut provider="anthropic" />)

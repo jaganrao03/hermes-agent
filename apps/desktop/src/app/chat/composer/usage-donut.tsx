@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
+import { $webappBuildStatus } from '@/lib/browser-bundle-freshness'
 import { cn } from '@/lib/utils'
 import { $usageLimits, loadUsageLimits } from '@/store/usage-limits'
 
-const R = 6
+const R = 14
 const C = 2 * Math.PI * R
 
 const TONE_STROKE: Record<LimitTone, string> = {
@@ -29,6 +30,9 @@ const TONE_STROKE: Record<LimitTone, string> = {
 export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?: boolean; provider: string }) {
   const { composer: copy } = useI18n().t
   const state = useStore($usageLimits)
+  const build = useStore($webappBuildStatus)
+  // Use the document's entry, not the server's reported entry: an installed tab may be older.
+  const shortBuild = build?.loaded.match(/^index-([\w-]{4})[\w-]*\.js$/)?.[1]
   // The model pill falls back to the live session provider when the chat-bar snapshot has none yet;
   // the donut must resolve the same provider or it vanishes exactly when the pill still shows one.
   const viewProvider = useStore(useSessionView().$provider)
@@ -43,43 +47,26 @@ export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?
   const pending = state.status === 'idle' || state.status === 'loading'
   const detail = donut?.label ?? (pending ? copy.usageLimitsLoading : null) ??
     (state.status === 'error' ? copy.usageLimitsError : null)
-  const label = detail ? `${copy.usageLimits}: ${detail}` : copy.usageLimits
+  const label = [
+    detail ? `${copy.usageLimits}: ${detail}` : copy.usageLimits,
+    build && `${copy.webappBuildLoaded}: ${build.loaded}`,
+    build?.updateAvailable && copy.webappBuildUpdate
+  ].filter(Boolean).join(' · ')
 
   return (
     <Popover>
-      <Tip label={detail ?? copy.usageLimits} side="top">
+      <Tip label={build ? label : detail ?? copy.usageLimits} side="top">
         <PopoverTrigger asChild>
           <Button
             aria-label={label}
-            className="size-(--composer-control-size) shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)"
+            className="relative size-(--composer-control-size) shrink-0 rounded-md p-0 text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)"
             data-testid="usage-donut"
             disabled={disabled}
             type="button"
             variant="ghost"
           >
-            <svg aria-hidden className="size-4 -rotate-90" viewBox="0 0 16 16">
-              <circle
-                className={cn('stroke-current', donut ? 'opacity-20' : 'opacity-40')}
-                cx="8"
-                cy="8"
-                fill="none"
-                r={R}
-                strokeDasharray={donut ? undefined : '2 2'}
-                strokeWidth="2.5"
-              />
-              {donut && (
-                <circle
-                  className={cn('transition-[stroke-dasharray]', TONE_STROKE[donut.tone])}
-                  cx="8"
-                  cy="8"
-                  fill="none"
-                  r={R}
-                  strokeDasharray={`${C * (donut.fraction ?? 1)} ${C}`}
-                  strokeLinecap="round"
-                  strokeWidth="2.5"
-                />
-              )}
-            </svg>
+            <UsageRing donut={donut} shortBuild={shortBuild} />
+            {build?.updateAvailable && <span aria-hidden className="absolute top-0 right-0 size-1.5 rounded-full bg-amber-500" />}
           </Button>
         </PopoverTrigger>
       </Tip>
@@ -87,5 +74,31 @@ export function UsageDonut({ disabled, provider: snapshotProvider }: { disabled?
         <UsageLimitsPanel />
       </PopoverContent>
     </Popover>
+  )
+}
+
+function UsageRing({ donut, shortBuild }: { donut: ReturnType<typeof donutFor>; shortBuild?: string }) {
+  const strokeWidth = shortBuild ? 2 : 4
+
+  return (
+    <svg aria-hidden className={shortBuild ? 'size-8' : 'size-4'} viewBox="0 0 32 32">
+      <circle
+        className={cn('stroke-current', donut ? 'opacity-20' : 'opacity-40')}
+        cx="16" cy="16" fill="none" r={R}
+        strokeDasharray={donut ? undefined : '4 4'} strokeWidth={strokeWidth}
+      />
+      {donut && (
+        <circle
+          className={cn('transition-[stroke-dasharray]', TONE_STROKE[donut.tone])}
+          cx="16" cy="16" fill="none" r={R}
+          strokeDasharray={`${C * (donut.fraction ?? 1)} ${C}`}
+          strokeLinecap="round" strokeWidth={strokeWidth} transform="rotate(-90 16 16)"
+        />
+      )}
+      {shortBuild && (
+        <text className="fill-foreground font-mono font-semibold" data-testid="usage-donut-build"
+          fontSize="9" textAnchor="middle" x="16" y="19">{shortBuild}</text>
+      )}
+    </svg>
   )
 }

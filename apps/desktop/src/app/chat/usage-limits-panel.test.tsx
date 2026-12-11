@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createBundleFreshness } from '@/lib/browser-bundle-freshness'
 import { resetUsageLimits } from '@/store/usage-limits'
 
 import { UsageLimitsPanel } from './usage-limits-panel'
@@ -55,5 +56,37 @@ describe('UsageLimitsPanel', () => {
     await waitFor(() =>
       expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/api/usage/limits?refresh=1' }))
     )
+  })
+
+  it('shows the running bundle separately from an available update and guards reload', async () => {
+    api.mockResolvedValue({ providers: [] })
+    const entry = window.document.createElement('script')
+    entry.type = 'module'
+    entry.src = '/assets/index-running.js'
+    window.document.head.append(entry)
+    const reload = vi.fn()
+    let safe = false
+    const buildApi = vi.fn(async () => ({ asset: 'index-published.js' }))
+    const guard = createBundleFreshness(async <T,>() => (await buildApi()) as T, {
+      autoReload: false, canReload: () => safe, reload
+    })
+    try {
+      render(<UsageLimitsPanel />)
+      expect(screen.getByText('index-running.js')).toBeTruthy()
+      await waitFor(() => expect(buildApi).toHaveBeenCalledTimes(1))
+      fireEvent(window, new Event('focus'))
+      expect(await screen.findByText('Update available')).toBeTruthy()
+      expect(screen.getByText('index-published.js')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Reload to update' }))
+      expect(screen.getByText(/Finish the current turn or save your draft/)).toBeTruthy()
+      expect(reload).not.toHaveBeenCalled()
+      safe = true
+      fireEvent.click(screen.getByRole('button', { name: 'Reload to update' }))
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      guard.stop()
+      entry.remove()
+      window.sessionStorage.removeItem('hermes:webapp:bundle-reload')
+    }
   })
 })

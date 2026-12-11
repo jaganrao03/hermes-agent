@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { expect, test } from '@playwright/test'
 
 import { seedUiPreferences } from '../ui-preferences-seed'
@@ -11,9 +13,8 @@ for (const mobile of [false, true]) {
   test(`built classic controls on ${mobile ? 'phone viewport' : 'desktop'}`, async () => {
     await withWebapp(mobile ? 'classic-phone' : 'classic-desk', async (sandbox, provider, browser) => {
       provider.script('U51-classiccontrols', [{ text: [REPLY] }])
-      seedUiPreferences(sandbox.hermesHome, {
-        'hermes.desktop.guidance.v1': JSON.stringify({ checkIn: 'dismissed', firstTimeSplash: 'seen', renameSplash: 'not_applicable', usageStatsOffer: 'cleared' })
-      })
+      const guidance = JSON.stringify({ checkIn: 'dismissed', firstTimeSplash: 'seen', renameSplash: 'not_applicable', usageStatsOffer: 'cleared' })
+      seedUiPreferences(sandbox.hermesHome, { 'hermes.desktop.guidance.v1': guidance })
       const context = await browser.newContext({
         hasTouch: mobile, isMobile: mobile, reducedMotion: 'reduce',
         viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 860 },
@@ -21,14 +22,44 @@ for (const mobile of [false, true]) {
         permissions: ['clipboard-read', 'clipboard-write']
       })
       try {
+        await context.addInitScript(value => {
+          window.localStorage.setItem('hermes.desktop.guidance.v1', value)
+        }, guidance)
         const page = await context.newPage()
+        const published = process.env.CLASSIC_CONTROLS_PUBLISHED
+        const servedAssets = new Map<string, string>()
+        if (published) {
+          await page.route(/\/assets\/[\w.-]+$/, async route => {
+            const name = new URL(route.request().url()).pathname.split('/').pop()!
+            const response = await fetch(new URL(`/assets/${name}`, published), { signal: AbortSignal.timeout(10_000) })
+            expect(response.status).toBe(200)
+            const body = Buffer.from(await response.arrayBuffer())
+            servedAssets.set(name, createHash('sha256').update(body).digest('hex'))
+            await route.fulfill({ body, contentType: response.headers.get('content-type') ?? 'application/octet-stream' })
+          })
+        }
         await page.route('**/api/usage/limits*', route => route.fulfill({ json: { providers: [] } }))
         await page.goto(webappLaunchLink(sandbox))
-        await expect(composer(page)).toBeVisible({ timeout: 45_000 })
+        await expect(composer(page)).toBeVisible({ timeout: 60_000 })
+        await expect(page.locator('.onboarding-v2')).toHaveCount(0, { timeout: 30_000 })
         const expectedEntry = process.env.CLASSIC_CONTROLS_ENTRY
         expect(expectedEntry).toBeTruthy()
         expect(await page.locator('script[type=module][src*="/assets/index-"]').getAttribute('src')).toContain(expectedEntry!)
         const donut = page.getByTestId('usage-donut').filter({ visible: true }).first()
+        const build = donut.getByTestId('usage-donut-build')
+        await expect(build).toHaveText(expectedEntry!.replace(/^index-/, '').slice(0, 4))
+        await expect(build).toBeInViewport()
+        expect(await build.evaluate(el => {
+          const text = el.getBoundingClientRect()
+          const svg = el.closest('svg')!.getBoundingClientRect()
+          const horizontalGap = (svg.width - text.width) / 2
+
+          return horizontalGap >= 4 && text.left >= svg.left && text.right <= svg.right &&
+            text.top >= svg.top && text.bottom <= svg.bottom && svg.width >= 28
+        })).toBe(true)
+        if (published) {
+          expect(servedAssets.get(expectedEntry!)).toBe(process.env.CLASSIC_CONTROLS_SHA256)
+        }
         if (mobile) {
           await donut.tap({ timeout: 7_500 })
         } else {
@@ -36,6 +67,11 @@ for (const mobile of [false, true]) {
         }
         const limits = page.getByRole('region', { name: 'Limits', exact: true })
         await expect(limits.getByText('No provider is reporting limits or a balance.')).toBeVisible({ timeout: 7_500 })
+        await expect(limits.getByText(expectedEntry!, { exact: true }).first()).toBeVisible()
+        if (mobile && process.env.CLASSIC_CONTROLS_SCREENSHOT) {
+          // Capture only the donut, not chat or account data.
+          await donut.screenshot({ path: process.env.CLASSIC_CONTROLS_SCREENSHOT })
+        }
         await page.keyboard.press('Escape')
         await expect(limits).toBeHidden()
         if (mobile) {
